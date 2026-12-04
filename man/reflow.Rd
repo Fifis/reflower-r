@@ -9,7 +9,8 @@ reflow(
   abbreviations = abbrevs(),
   lang = c("UK", "GB", "USA", "EN"),
   mark = FALSE,
-  marker = "!CHECK!"
+  marker = "!CHECK!",
+  audit = c("all", "ambiguous")
 )
 }
 \arguments{
@@ -24,10 +25,22 @@ Only the first supplied value is used. Dictionaries are loaded only for wrapped 
 \item{mark}{Add a review marker at ambiguous hyphen joins?}
 
 \item{marker}{Non-empty, single-line character string inserted literally when \code{mark = TRUE}.}
+
+\item{audit}{Which decisions to include in the audit table: \code{"all"} (default) or \code{"ambiguous"}.
+Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.}
 }
 \value{
-A character vector of sentences, with one empty element between
-paragraphs. Whitespace is normalised; punctuation and case are retained.
+A list with three components:
+\describe{
+\item{\code{text}}{Character vector of sentences, with one empty element between paragraphs.
+Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
+\item{\code{audit}}{Data frame with columns \code{id}, \code{paragraph}, \code{line}, \code{column}, \code{kind}, \code{rule}, \code{choice},
+\code{alternative}, \code{ambiguous}, \code{evidence} and \code{context}. An empty alternative denotes a forced decision.
+Hyphen alternatives may contain several choices separated by \code{|}. Context is unmarked.}
+\item{\code{summary}}{List containing counts of paragraphs, sentences, decisions and ambiguous decisions,
+counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
+Counts include all recorded decisions even when \code{audit = "ambiguous"}.}
+}
 }
 \description{
 Join physical lines within each paragraph, then split after terminal
@@ -39,9 +52,24 @@ At a physical wrap, remove the hyphen when the joined word is recognised and eit
 Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
 as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
 Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
+
+The audit records both accepted and rejected sentence candidates, decisions at wrapped hyphens,
+paragraph-ending hyphens, and forced paragraph boundaries. Ambiguity flags are heuristic review signals,
+not probabilities of error. Sentence ambiguity does not affect the current segmentation or marker placement.
+The audit is independent of \code{mark}: neither its coordinates nor its context contain inserted markers.
+
+Source coordinates are one-based physical line numbers and Unicode character columns in the input,
+before whitespace normalisation, joining, hyphen removal or marker insertion. Embedded newlines are
+expanded into physical lines first; tabs count as one character, not a visual tab stop.
+Sentence records point to the first character of the punctuation run, hyphen records to the original hyphen,
+and blank-paragraph records to the first non-whitespace character of the new paragraph.
+A forced paragraph ending without terminal punctuation points to its last character.
+Audit IDs have the form \code{line:column:kind} and refer to the unchanged input.
 }
 \examples{
 data(prose)
-reflow(prose[100:130])
-
+result <- reflow(prose[100:130])
+writeLines(result$text)
+result$audit
+result$summary
 }
