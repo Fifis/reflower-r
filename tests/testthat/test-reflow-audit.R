@@ -27,21 +27,34 @@ test_that("reflow returns text, audit and summary with the expected sentence seg
   expect_named(r, c("text", "audit", "summary"))
   expect_identical(r$text, c("I met Prof. John C. Nash.", "He was driving a Ford model T.", "That was unexpected."))
 
-  # Summary counts include accepted and rejected ambiguous boundaries.
+  # Summary counts include ambiguous sentence boundaries and the two physical layout hints.
   expect_equal(r$summary$paragraphs, 1L)
   expect_equal(r$summary$sentences, 3L)
-  expect_equal(r$summary$ambiguous, 3L)
+  expect_equal(r$summary$ambiguous, 5L)
+  expect_identical(r$audit$id[r$audit$kind == "layout"], c("1:19:layout", "2:36:layout"))
 })
 
 test_that("sentence decisions have stable source IDs, rule names and ambiguity flags", {
   r <- reflow(auditText(), abbreviations = auditAbbrevs())
+  sentences <- r$audit[r$audit$kind == "sentence", , drop = FALSE]
 
   # Both accepted and rejected candidate boundaries must appear in the audit.
-  expect_identical(r$audit$id, c("1:11:sentence", "1:19:sentence", "2:5:sentence",
-                                 "2:36:sentence", "3:20:sentence"))
-  expect_identical(r$audit$rule, c("S_TITLE", "S_INITIAL", "S_DEFAULT", "S_INITIAL", "S_PARAGRAPH_END"))
-  expect_identical(r$audit$choice, c("keep", "keep", "split", "split", "split"))
-  expect_identical(r$audit$ambiguous, c(TRUE, TRUE, FALSE, TRUE, FALSE))
+  expect_identical(sentences$id, c("1:11:sentence", "1:19:sentence", "2:5:sentence", "2:36:sentence", "3:20:sentence"))
+  expect_identical(sentences$rule, c("S_TITLE", "S_INITIAL", "S_DEFAULT", "S_INITIAL", "S_PARAGRAPH_END"))
+  expect_identical(sentences$choice, c("keep", "keep", "split", "split", "split"))
+  expect_identical(sentences$ambiguous, c(TRUE, TRUE, FALSE, TRUE, FALSE))
+})
+
+test_that("layout and sentence breaks at the same position produce a single break", {
+  r <- reflow(c("Go.", "Then left."), layout = "johnflux")
+  expect_identical(r$text, c("Go.", "Then left."))
+  expect_equal(r$summary$sentences, 2L)
+})
+
+test_that("quote grouping stops at the closing curly quote", {
+  r <- reflow("He said, \u201cOne. Two.\u201d Then left.", group.quotes = TRUE)
+  expect_identical(r$text, c("He said, \u201cOne. Two.\u201d", "Then left."))
+  expect_equal(sum(r$audit$rule == "S_QUOTE_GROUP"), 1L)
 })
 
 test_that("filtering the audit preserves text and full-run summary counts", {
@@ -63,7 +76,7 @@ test_that("audit coordinates refer to original physical lines and Unicode charac
 
   expect_identical(r$text, c("\u00c9lan ends.", "He goes.", "", "Next paragraph.", "Still here."))
   expect_identical(r$audit$id, c("1:14:sentence", "1:24:sentence", "3:3:paragraph",
-                                 "3:17:sentence", "4:11:sentence"))
+                                "3:17:layout", "3:17:sentence", "4:11:sentence"))
   expect_equal(r$summary$paragraphs, 2L)
   expect_equal(r$summary$sentences, 4L)
 })

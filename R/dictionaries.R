@@ -1,6 +1,7 @@
 # Load the selected raw dictionary pair and cache word checks for one reflow call.
-.loadDictionary <- function(lang) {
+.loadDictionary <- function(lang, optional = FALSE) {
   if (!requireNamespace("hunspell", quietly = TRUE)) {
+    if (optional) return(NULL)
     stop("Package 'hunspell' is required to repair wrapped hyphens.")
   }
   directory <- file.path("inst", "dictionaries")
@@ -9,6 +10,7 @@
   }
   files <- file.path(directory, paste0(lang, c(".dic", ".aff")))
   if (!nzchar(directory) || !all(file.exists(files))) {
+    if (optional) return(NULL)
     stop("Dictionary files for ", lang, " are missing. Run data-raw/build-dictionaries.R from the package root.")
   }
   dictionary <- hunspell::dictionary(files[1L], affix = files[2L])

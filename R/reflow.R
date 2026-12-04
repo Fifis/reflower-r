@@ -30,8 +30,9 @@
 #'   [learnAbbreviations()] to suggest forms for manual addition to a class.
 #' @param lang Dictionary language. `UK`, `GB` and `EN` select British English; `USA` selects American English.
 #'   Only the first supplied value is used. Dictionaries are loaded only for wrapped words that need checking.
-#' @param mark Add a review marker at ambiguous hyphen and paragraph decisions?
+#' @param mark Add review markers at ambiguous hyphen, paragraph, joining and layout decisions?
 #'   Paragraph markers follow the preceding physical line, including at the end of an inferred paragraph.
+#'   With `group.quotes = TRUE`, markers also flag sentence boundaries kept inside speech.
 #' @param marker Non-empty, single-line character string inserted literally when `mark = TRUE`.
 #' @param audit Which decisions to include in the audit table: `"all"` (default) or `"ambiguous"`.
 #'   Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.
@@ -42,14 +43,21 @@
 #' @param indent.capital With `"prefer"`, look for an opening capital or terminal punctuation on the preceding line.
 #'   `"required"` requires a capital and `"ignore"` accepts indentation alone. Opening quotes and brackets are skipped.
 #' @param tab.width Number of visual columns between tab stops when measuring indentation.
+#' @param repair.unmarked Check for words split at a physical line break without a hyphen. Requires a local dictionary.
+#' @param layout With `"audit"`, record layout hints. `"johnflux"` also creates output line breaks at those hints.
+#'   `"ignore"` suppresses layout hints. Paragraph boundaries take priority in all three modes.
+#' @param group.quotes Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.
 #' @details At a physical wrap, remove the hyphen when the joined word is recognised and either fragment is rejected.
 #'   Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
 #'   as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
 #'   Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
 #'
-#'   The audit records both accepted and rejected sentence candidates, decisions at wrapped hyphens,
-#'   paragraph-ending hyphens, and paragraph decisions. Ambiguity flags are heuristic review signals,
-#'   not probabilities of error. Sentence ambiguity does not affect the current segmentation or marker placement.
+#'   A wrap next to punctuation can join without a space. For unmarked word repairs, the joined spelling must be
+#'   recognised and at least one separate fragment rejected. If no dictionary is available, this check is skipped.
+#'   Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
+#'
+#'   The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
+#'   Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.
 #'   The audit is independent of `mark`: neither its coordinates nor its context contain inserted markers.
 #'
 #'   Source coordinates are one-based physical line numbers and Unicode character columns in the input,
@@ -63,12 +71,12 @@
 #'
 #' @return A list with three components:
 #'   \describe{
-#'     \item{`text`}{Character vector of sentences, with one empty element between paragraphs.
+#'     \item{`text`}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 #'       Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
 #'     \item{`audit`}{Data frame with columns `id`, `paragraph`, `line`, `column`, `kind`, `rule`, `choice`,
 #'       `alternative`, `ambiguous`, `evidence` and `context`. An empty alternative denotes a forced decision.
 #'       Hyphen alternatives may contain several choices separated by ` | `. Context is unmarked.}
-#'     \item{`summary`}{List containing counts of paragraphs, sentences, decisions and ambiguous decisions,
+#'     \item{`summary`}{List containing counts of paragraphs, output lines (`sentences`), and audit decisions,
 #'       counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
 #'       `paragraph.mode`, `indent.baseline` and `paragraph.end.lines` describe the chosen paragraph grouping.
 #'       Counts include all recorded decisions even when `audit = "ambiguous"`.}
@@ -85,7 +93,8 @@
 reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN"),
                    mark = FALSE, marker = "!CHECK!", audit = c("all", "ambiguous"),
                    paragraphs = c("blank", "indent", "both"), indent.min = 2L, indent.base = NULL,
-                   indent.capital = c("prefer", "required", "ignore"), tab.width = 8L) {
+                   indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
+                   repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE) {
 
   # --- 1. Validate arguments and initialise -----------------------------------
 
@@ -103,6 +112,13 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   audit <- match.arg(audit)
   paragraphs <- match.arg(paragraphs)
   indent.capital <- match.arg(indent.capital)
+  layout <- match.arg(layout)
+  if (!is.logical(repair.unmarked) || length(repair.unmarked) != 1L || is.na(repair.unmarked)) {
+    stop("repair.unmarked must be TRUE or FALSE.")
+  }
+  if (!is.logical(group.quotes) || length(group.quotes) != 1L || is.na(group.quotes)) {
+    stop("group.quotes must be TRUE or FALSE.")
+  }
   if (!is.numeric(indent.min) || length(indent.min) != 1L || !is.finite(indent.min) || indent.min < 1) {
     stop("indent.min must be a number of at least one visual column.")
   }
@@ -117,6 +133,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
   # Defer dictionary loading until a wrapped word actually needs checking.
   dictionary <- NULL
+  check.unmarked <- repair.unmarked
   rows <- list()
   sentences.count <- 0L
 
@@ -147,7 +164,12 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   starters <- c("I", "He", "She", "It", "We", "They", "You", "The", "This", "That", "These", "Those",
                 "There", "Here", "Then", "However", "Nevertheless", "But", "And", "Moreover", "Therefore",
                 "Thus", "Meanwhile", "Although", "When", "After", "Before", "If", "For", "In", "On", "At",
-                "As", "A", "An", "What", "Who", "Why", "How", "Next", "Instead", "Finally")
+                "As", "A", "An", "What", "Who", "Why", "How"
+                , "Next", "Instead", "Finally")
+
+  # Identify +---+, ::=, 3.2.1. Intro, and Grover [Page 15]
+  structure.pattern <- paste0("^(?:[|+][-+|]{2,}|[[:alnum:]_-]+\\s*::?=|",
+                              "[[:digit:]]+(?:\\.[[:digit:]]+)+\\.?\\s|[[:alnum:][:space:]]+\\[Page [[:digit:]]+\\])")
 
   for (paragraph in seq_along(groups)) {
 
@@ -165,9 +187,26 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     map.line <- rep.int(ids[1L], nchar(p))
     map.column <- columns[[1L]]
     mark.positions <- integer()
+    layout.ends <- integer()
 
-    # Fast path: when no line ends in a hyphen, join all lines and maps in one operation.
-    if (!any(grepl("[-\u2010\u2011\u00ad]$", utils::head(lines, -1L), perl = TRUE))) {
+    # Find candidate wraps up front, so a paragraph with only ordinary joins can be assembled in one operation.
+    left.lines <- utils::head(lines, -1L)
+    right.lines <- lines[-1L]
+    hyphen.wrap <- grepl("[-\u2010\u2011\u00ad]$", left.lines, perl = TRUE)
+    dash.wrap <- grepl("[\u2013\u2014]$", left.lines, perl = TRUE)
+    punct.wrap <- !hyphen.wrap & !dash.wrap & (grepl("^[,;:!?%)\\]}]", right.lines, perl = TRUE) |
+                   grepl("[(\\[{]$", left.lines, perl = TRUE))
+    unmarked.wrap <- check.unmarked & grepl("[\\p{L}\\p{M}]$", left.lines, perl = TRUE) &
+      grepl("^\\p{Ll}[\\p{L}\\p{M}]", right.lines, perl = TRUE)
+    layout.wrap <- rep(FALSE, length(left.lines))
+    if (layout != "ignore" && length(left.lines)) {
+      indent.increase <- diff(.reflowIndent(physical[ids], tab.width)) > 0L
+      opening.quote <- startsWith(right.lines, "\u201c")
+      punct.ending <- !grepl("[\\p{L}\\p{M},-]$", left.lines, perl = TRUE)
+      layout.wrap <- indent.increase | opening.quote | punct.ending
+      last.quote <- sub(".*([\u201c\u201d]).*", "\\1", left.lines, perl = TRUE)
+    }
+    if (!any(hyphen.wrap | punct.wrap | unmarked.wrap | layout.wrap)) {
       p <- paste(lines, collapse = " ")
       map.line <- unlist(lapply(seq_along(lines), function(j) {
         c(if (j > 1L) NA_integer_, rep.int(ids[j], nchar(lines[j])))
@@ -177,18 +216,26 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
       }), use.names = FALSE)
     } else {
 
-      # --- 4. Resolve hyphens at physical line boundaries ---------------------
+      # --- 4. Resolve joins at physical line boundaries -----------------------
 
+      in.quote <- FALSE
       for (j in seq.int(2L, length(lines))) {
+        wrap <- j - 1L
         right <- lines[j]
         join <- " "
-        hyphen <- substr(p, nchar(p), nchar(p))
-
-        if (hyphen %in% c("-", "\u2010", "\u2011", "\u00ad")) {
-          # Save the original hyphen coordinates and context BEFORE it can be removed.
-          source.line <- utils::tail(map.line, 1L)
-          source.column <- utils::tail(map.column, 1L)
+        if (layout != "ignore" && last.quote[wrap] %in% c("\u201c", "\u201d")) {
+          in.quote <- last.quote[wrap] == "\u201c"
+        }
+        layout.hint <- layout.wrap[wrap] && !in.quote
+        if (hyphen.wrap[wrap] || punct.wrap[wrap] || (check.unmarked && unmarked.wrap[wrap]) || layout.hint) {
+          # Save the source position before changing the text at the join.
+          source.line <- ids[wrap]
+          source.column <- utils::tail(columns[[wrap]], 1L)
           context <- paste0(substr(p, max(1L, nchar(p) - 64L), nchar(p)), " \u23ce ", substr(right, 1L, 65L))
+        }
+
+        if (hyphen.wrap[wrap]) {
+          hyphen <- substr(p, nchar(p), nchar(p))
 
           # Extract word fragments on either side, allowing internal hyphens and apostrophes.
           left.match <- regexpr("[\\p{L}\\p{M}]+(?:[-\u2010\u2011'\u2019][\\p{L}\\p{M}]+)*[-\u2010\u2011\u00ad]$",
@@ -264,6 +311,44 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
           # Marker positions refer to reconstructed text, NOT original source coordinates.
           if (mark && ambiguous) mark.positions <- c(mark.positions, nchar(p))
+        } else if (punct.wrap[wrap]) {
+          # Remove the space before closing punctuation or after an opening bracket.
+          join <- ""
+          record(source.line, source.column, "join", "J_PUNCT", "retain", "space", TRUE,
+                 "Punctuation at physical line boundary", context)
+          if (mark) mark.positions <- c(mark.positions, nchar(p))
+        } else if (check.unmarked && unmarked.wrap[wrap]) {
+          # OCR sometimes omits a wrap hyphen. Check the word fragments on either side of this physical break.
+          left.match <- regexpr("(?<![\\p{L}\\p{M}\\p{N}-])[\\p{L}\\p{M}]{2,}$", p, perl = TRUE)
+          if (left.match[1L] > 0L) {
+            left.word <- regmatches(p, left.match)
+            right.word <- regmatches(right, regexpr("^[\\p{L}\\p{M}]{2,}", right, perl = TRUE))
+            if (is.null(dictionary)) dictionary <- .loadDictionary(lang, optional = TRUE)
+            check.unmarked <- !is.null(dictionary)
+            if (check.unmarked) {
+              known <- dictionary(c(paste0(left.word, right.word), left.word, right.word))
+              if (isTRUE(known[1L])) {
+                # Retain the space when both fragments are valid words in their own right.
+                fuse <- any(known[-1L] == FALSE, na.rm = TRUE)
+                if (fuse) join <- ""
+                record(source.line, source.column, "join", "J_UNMARKED_WORD", if (fuse) "retain" else "space",
+                       if (fuse) "space" else "retain", TRUE,
+                       paste0("known(joined/left/right)=", paste(known, collapse = "/")), context)
+                if (mark) mark.positions <- c(mark.positions, nchar(p))
+              }
+            }
+          }
+        }
+
+        # Layout hints apply only to joins that still have a space, outside curly double quotes.
+        if (layout.hint && nzchar(join)) {
+          hints <- c(if (indent.increase[wrap]) "indent-increase", if (opening.quote[wrap]) "opening-quote",
+                     if (punct.ending[wrap]) "non-letter-comma-hyphen-end")
+          force <- layout == "johnflux"
+          record(source.line, source.column, "layout", "J_JOHNFLUX", if (force) "split" else "keep",
+                 if (force) "keep" else "split", TRUE, paste(hints, collapse = "; "), context)
+          if (force) layout.ends <- c(layout.ends, nchar(p))
+          if (mark) mark.positions <- c(mark.positions, nchar(p))
         }
 
         # Append the next line and its corresponding original character positions.
@@ -271,6 +356,14 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
         map.line <- c(map.line, rep.int(NA_integer_, nchar(join)), rep.int(ids[j], nchar(right)))
         map.column <- c(map.column, rep.int(NA_integer_, nchar(join)), columns[[j]])
       }
+    }
+
+    # Flag the first line that looks like a heading, table, grammar rule or page footer.
+    structure.line <- which(grepl(structure.pattern, lines, perl = TRUE))
+    if (length(structure.line)) {
+      j <- structure.line[1L]
+      record(ids[j], columns[[j]][1L], "structure", "J_STRUCTURE", "reflow", "pre-filter or parse structurally",
+             TRUE, "Possible numbered heading, grammar, table or page footer", substr(lines[j], 1L, 140L))
     }
 
     # A paragraph-ending hyphen cannot be repaired across a chosen paragraph boundary.
@@ -292,7 +385,16 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     # Find potential endings, including trailing quotation marks or brackets, followed by whitespace.
     at <- gregexpr("[.!?]+[\\)\\]\\}\u201d\u2019\"']*(?=\\h+)", p, perl = TRUE)[[1L]]
     widths <- attr(at, "match.length")
-    ends <- integer()
+    ends <- layout.ends
+    inside.quote <- rep(FALSE, length(at))
+    if (group.quotes) {
+      quotes <- gregexpr("[\u201c\u201d]", p, perl = TRUE)[[1L]]
+      if (quotes[1L] > 0L) {
+        # Include closing quotes attached to candidates before deciding whether they are still inside speech.
+        quote.index <- findInterval(at + widths - 1L, quotes)
+        inside.quote <- c(FALSE, substring(p, quotes, quotes) == "\u201c")[quote.index + 1L]
+      }
+    }
 
     if (at[1L] > 0L) {
       for (i in seq_along(at)) {
@@ -393,6 +495,13 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
         # Preserve the original mandatory capital-or-number gate, even for known abbreviations.
         if (!can.start) choice <- "keep"
+        if (inside.quote[i] && choice == "split") {
+          choice <- "keep"
+          rule <- "S_QUOTE_GROUP"
+          flags <- c(flags, "inside-curly-quote")
+          ambiguous <- TRUE
+          if (mark) mark.positions <- c(mark.positions, end)
+        }
 
         # Save evidence and unmarked context; anchor the record to the ORIGINAL punctuation position.
         evidence <- paste(c(paste0("prev=", word), paste0("next=", next.word), paste0("punct=", punct),
@@ -417,7 +526,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
            paste0("Forced paragraph ending; terminal punctuation=", terminal),
            substr(p, max(1L, nchar(p) - 99L), nchar(p)))
 
-    ends <- c(ends, nchar(p))
+    # A layout break and a sentence break can point to the same character.
+    ends <- sort(unique(c(ends, nchar(p))))
     starts <- c(1L, utils::head(ends, -1L) + 1L)
     sentences <- trimws(substring(p, starts, ends))
     sentences.count <- sentences.count + length(sentences)
