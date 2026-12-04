@@ -1,16 +1,33 @@
 Package: reflower
 Type: Package
-Title: What the Package Does (Title Case)
-Version: 0.1.0
-Authors@R: c(
-    person(
-      "Jane", "Doe",
-      email = "jane@example.com",
-      role = c("aut", "cre")
-    )
-  )
-Description: More about what it does (maybe more than one line).
-    Continuation lines should be indented.
-License: What license is it under?
+Title: Reflow Hard-Wrapped Text into Sentences
+Version: 0.0.1
+Authors@R: c(person(given = c("Andreï", "Victorovitch"), family = "Kostyrka",
+    role = c("aut", "cre"), email = "andrei.kostyrka@gmail.com",
+    comment = c(ORCID = "0009-0001-8524-1182")))
+Description: Reconstruct paragraphs and sentences from hard-wrapped
+    prose, including text copied from PDF files and OCR
+    output. Combine policies, dictionary-assisted hyphen repair, and
+    sentence-boundary rules with an audit trail of ambiguous
+    decisions. Optional integrations provide Hunspell dictionaries and
+    ICU sentence comparisons.
+URL: https://github.com/Fifis/reflower
+BugReports: https://github.com/Fifis/reflower/issues
+License: EUPL
 Encoding: UTF-8
+Depends:
+    R (>= 4.0.0)
+Imports:
+    utils
+Suggests:
+    hunspell,
+    jsonlite,
+    knitr,
+    rmarkdown,
+    testthat (>= 3.2.0)
 LazyData: true
+LazyDataCompression: xz
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Roxygen: list(markdown = TRUE)
+Config/roxygen2/version: 8.1.2
