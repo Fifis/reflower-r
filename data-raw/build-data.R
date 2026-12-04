@@ -5,8 +5,8 @@
 # Keep the original physical lines, including blank lines and source notices.
 # Raw downloads stay in data-raw/downloads/; compressed datasets go into data/.
 
-if (!file.exists("DESCRIPTION") || read.dcf("DESCRIPTION", fields = "Package")[1L] != "unhardwrapper") {
-  stop("Run this script from the unhardwrapper package root.")
+if (!file.exists("DESCRIPTION") || read.dcf("DESCRIPTION", fields = "Package")[1L] != "reflower") {
+  stop("Run this script from the reflower package root.")
 }
 if (!requireNamespace("jsonlite", quietly = TRUE)) {
   stop("Install 'jsonlite' before running this data preparation script.")

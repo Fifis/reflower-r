@@ -4,10 +4,26 @@
 \alias{reflow}
 \title{Reflow hard-wrapped text into sentences}
 \usage{
-reflow(x)
+reflow(
+  x,
+  abbreviations = abbrevs(),
+  lang = c("UK", "GB", "USA", "EN"),
+  mark = FALSE,
+  marker = "!CHECK!"
+)
 }
 \arguments{
 \item{x}{Character vector of physical lines, or a string containing newlines.}
+
+\item{abbreviations}{Editable abbreviation classes from \code{\link[=abbrevs]{abbrevs()}}. Use
+\code{\link[=learnAbbreviations]{learnAbbreviations()}} to suggest forms for manual addition to a class.}
+
+\item{lang}{Dictionary language. \code{UK}, \code{GB} and \code{EN} select British English; \code{USA} selects American English.
+Only the first supplied value is used. Dictionaries are loaded only for wrapped words that need checking.}
+
+\item{mark}{Add a review marker at ambiguous hyphen joins?}
+
+\item{marker}{Non-empty, single-line character string inserted literally when \code{mark = TRUE}.}
 }
 \value{
 A character vector of sentences, with one empty element between
@@ -15,10 +31,17 @@ paragraphs. Whitespace is normalised; punctuation and case are retained.
 }
 \description{
 Join physical lines within each paragraph, then split after terminal
-punctuation before a capital letter or number. A few common abbreviations
-and initials are protected; other ambiguous periods need later refinement.
+punctuation before a capital letter or number. Abbreviation classes and
+likely sentence starters help distinguish non-terminal periods.
+}
+\details{
+At a physical wrap, remove the hyphen when the joined word is recognised and either fragment is rejected.
+Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
+as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
+Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
 }
 \examples{
-data()
+data(prose)
+reflow(prose[100:130])
 
 }
