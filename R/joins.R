@@ -1,0 +1,176 @@
+# Reconstruct one non-empty paragraph and keep a source position for each character.
+.reflowJoins <- function(physical, lines, ids, layout, tab.width, lookup, record, can.repair.unmarked) {
+  # The map uses the original lines for columns and the normalised lines for character widths.
+  columns <- lapply(physical, .reflowColumns)
+  widths <- nchar(lines)
+  layout.ends <- integer()
+  review.positions <- integer()
+
+  # Screen each physical boundary before assembling the paragraph. Index i compares line i with line i + 1.
+  left.lines <- utils::head(lines, -1L)
+  right.lines <- lines[-1L]
+  hyphen.wrap <- grepl("[-\u2010\u2011\u00ad]$", left.lines, perl = TRUE)
+  dash.wrap <- grepl("[\u2013\u2014]$", left.lines, perl = TRUE)
+
+  # Punctuation can attach before the listed closing characters or after an opening bracket. Matching both
+  # regexes at the line edges keeps this repair local to the wrap. Hyphen and dash cases take precedence.
+  punct.wrap <- !hyphen.wrap & !dash.wrap & (grepl("^[,;:!?%)\\]}]", right.lines, perl = TRUE) |
+    grepl("[(\\[{]$", left.lines, perl = TRUE))
+
+  # An unmarked word split can have a Unicode letter or mark on the left and at least two on the right,
+  # with a lowercase first letter (\p{Ll}). The full checks run only after reconstruction reaches the wrap.
+  unmarked.wrap <- can.repair.unmarked() & grepl("[\\p{L}\\p{M}]$", left.lines, perl = TRUE) &
+    grepl("^\\p{Ll}[\\p{L}\\p{M}]", right.lines, perl = TRUE)
+  layout.hints <- if (layout != "ignore" && length(left.lines)) {
+    .reflowLayoutHints(physical, left.lines, right.lines, tab.width)
+  } else {
+    rep.int("", length(left.lines))
+  }
+
+  if (!any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
+    # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
+    p <- paste(lines, collapse = " ")
+    map.line <- unlist(lapply(seq_along(lines), function(j) {
+      c(if (j > 1L) NA_integer_, rep.int(ids[j], widths[j]))
+    }), use.names = FALSE)
+    map.column <- unlist(lapply(seq_along(lines), function(j) {
+      c(if (j > 1L) NA_integer_, columns[[j]])
+    }), use.names = FALSE)
+  } else {
+    p <- lines[1L]
+    map.line <- rep.int(ids[1L], widths[1L])
+    map.column <- columns[[1L]]
+
+    for (wrap in seq_along(left.lines)) {
+      j <- wrap + 1L
+      right <- lines[j]
+      layout.hint <- layout.hints[wrap]
+
+      # Decide what to do at the wrap. Use the reconstructed left side so earlier repairs can contribute
+      # to the fragment we inspect here. A visible hyphen takes priority over punctuation and OCR repairs.
+      decision <- NULL
+      if (hyphen.wrap[wrap]) {
+        decision <- .reflowHyphen(p, right, lookup)
+        decision$kind <- "hyphen"
+        decision$alternative <- paste(setdiff(c("drop", "retain", "space"), decision$choice), collapse = " | ")
+      } else if (punct.wrap[wrap]) {
+        decision <- list(kind = "join", rule = "J_PUNCT", choice = "retain", alternative = "space",
+                         ambiguous = TRUE, evidence = "Punctuation at physical line boundary")
+      } else if (unmarked.wrap[wrap] && can.repair.unmarked()) {
+        decision <- .reflowUnmarkedJoin(p, right, lookup)
+      }
+
+      # Save the source position and context before any change at this join.
+      if (!is.null(decision) || nzchar(layout.hint)) {
+        source.line <- ids[wrap]
+        source.column <- utils::tail(columns[[wrap]], 1L)
+        context <- paste0(substr(p, max(1L, nchar(p) - 64L), nchar(p)), " \u23ce ", substr(right, 1L, 65L))
+      }
+
+      # Apply the decision once the audit has captured the original location. If a hyphen drops from the
+      # text, drop the corresponding last entry from both coordinate maps before appending the next line.
+      join <- " "
+      if (!is.null(decision)) {
+        record(source.line, source.column, decision$kind, decision$rule, decision$choice,
+               decision$alternative, decision$ambiguous, decision$evidence, context)
+        if (decision$choice == "drop") {
+          p <- substr(p, 1L, nchar(p) - 1L)
+          map.line <- utils::head(map.line, -1L)
+          map.column <- utils::head(map.column, -1L)
+        }
+        if (decision$choice != "space") join <- ""
+        if (decision$ambiguous) review.positions <- c(review.positions, nchar(p))
+      }
+
+      # A layout hint can split only where the chosen separator is a space.
+      if (nzchar(join) && nzchar(layout.hint)) {
+        force <- layout == "johnflux"
+        record(source.line, source.column, "layout", "J_JOHNFLUX", if (force) "split" else "keep",
+               if (force) "keep" else "split", TRUE, layout.hint, context)
+        if (force) layout.ends <- c(layout.ends, nchar(p))
+        review.positions <- c(review.positions, nchar(p))
+      }
+
+      # Append the new line and keep its character positions aligned with the text.
+      p <- paste0(p, join, right)
+      map.line <- c(map.line, rep.int(NA_integer_, nchar(join)), rep.int(ids[j], widths[j]))
+      map.column <- c(map.column, rep.int(NA_integer_, nchar(join)), columns[[j]])
+    }
+  }
+
+  # Flag the first physical line matching any of these shapes: a table border starting with | or +,
+  # a grammar label followed by := or ::=, a dotted section number, or a footer such as Grover [Page 15].
+  structure.pattern <- paste0("^(?:[|+][-+|]{2,}|[[:alnum:]_-]+\\s*::?=|",
+                              "[[:digit:]]+(?:\\.[[:digit:]]+)+\\.?\\s|[[:alnum:][:space:]]+\\[Page [[:digit:]]+\\])")
+  structure.line <- which(grepl(structure.pattern, lines, perl = TRUE))
+  if (length(structure.line)) {
+    j <- structure.line[1L]
+    record(ids[j], columns[[j]][1L], "structure", "J_STRUCTURE", "reflow", "pre-filter or parse structurally",
+           TRUE, "Possible numbered heading, grammar, table or page footer", substr(lines[j], 1L, 140L))
+  }
+
+  # An unmatched hyphen at the end of the paragraph needs review.
+  if (grepl("[-\u2010\u2011\u00ad]$", p, perl = TRUE)) {
+    record(utils::tail(map.line, 1L), utils::tail(map.column, 1L), "hyphen", "H_ORPHAN", "keep", "", TRUE,
+           "No same-paragraph continuation; inspect the original text.", substr(p, max(1L, nchar(p) - 69L), nchar(p)))
+    review.positions <- c(review.positions, nchar(p))
+  }
+
+  list(text = p, map.line = map.line, map.column = map.column, layout.ends = layout.ends,
+       review.positions = review.positions)
+}
+
+# Map each character of a whitespace-normalised line to its original column.
+.reflowColumns <- function(line) {
+  # Find each run of characters that is neither horizontal (\h) nor vertical (\v) whitespace.
+  at <- gregexpr("[^\\h\\v]+", line, perl = TRUE)[[1L]]
+  if (at[1L] < 0L) return(integer())
+  widths <- attr(at, "match.length")
+
+  # The single space between adjacent runs has no source column.
+  columns <- lapply(seq_along(at), function(i) {
+    c(if (i > 1L) NA_integer_, seq.int(at[i], at[i] + widths[i] - 1L))
+  })
+  unlist(columns, use.names = FALSE)
+}
+
+# Look for layout cues outside curly double quotes. Each nonempty entry describes the hint at that wrap.
+.reflowLayoutHints <- function(physical, left.lines, right.lines, tab.width) {
+  # Use original indentation and the normalised punctuation at the wrap to detect likely layout breaks.
+  indent.increase <- diff(.reflowIndent(physical, tab.width)) > 0L
+  opening.quote <- startsWith(right.lines, "\u201c")
+  punct.ending <- !grepl("[\\p{L}\\p{M},-]$", left.lines, perl = TRUE)
+
+  # The greedy prefix finds the last curly quote on each line. Look back to the latest line containing a
+  # quote to decide whether this wrap lies inside speech.
+  last.quote <- sub(".*([\u201c\u201d]).*", "\\1", left.lines, perl = TRUE)
+  quote.lines <- which(last.quote %in% c("\u201c", "\u201d"))
+  quote.index <- findInterval(seq_along(left.lines), quote.lines)
+  in.quote <- c(FALSE, last.quote[quote.lines] == "\u201c")[quote.index + 1L]
+
+  hints <- rep.int("", length(left.lines))
+  for (i in which((indent.increase | opening.quote | punct.ending) & !in.quote)) {
+    hints[i] <- paste(c(if (indent.increase[i]) "indent-increase", if (opening.quote[i]) "opening-quote",
+                        if (punct.ending[i]) "non-letter-comma-hyphen-end"), collapse = "; ")
+  }
+  hints
+}
+
+# Check OCR-style wraps inside a word where the physical line has no visible hyphen.
+.reflowUnmarkedJoin <- function(left, right, lookup) {
+  # Require at least two letters or combining marks on each side. The negative look-behind on the left
+  # prevents taking the end of a word that is already joined to a letter, mark, number or hyphen.
+  left.match <- regexpr("(?<![\\p{L}\\p{M}\\p{N}-])[\\p{L}\\p{M}]{2,}$", left, perl = TRUE)
+  if (left.match[1L] < 0L) return(NULL)
+
+  left.word <- regmatches(left, left.match)
+  right.word <- regmatches(right, regexpr("^[\\p{L}\\p{M}]{2,}", right, perl = TRUE))
+  known <- lookup(c(paste0(left.word, right.word), left.word, right.word), optional = TRUE)
+  if (is.null(known) || !isTRUE(known[1L])) return(NULL)
+
+  # Keep the space unless the dictionary rejects at least one separate fragment.
+  fuse <- any(known[-1L] == FALSE, na.rm = TRUE)
+  list(kind = "join", rule = "J_UNMARKED_WORD", choice = if (fuse) "retain" else "space",
+       alternative = if (fuse) "space" else "retain", ambiguous = TRUE,
+       evidence = paste0("known(joined/left/right)=", paste(known, collapse = "/")))
+}

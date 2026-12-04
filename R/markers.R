@@ -1,11 +1,20 @@
+# Find the last character that survived joining for each flagged physical line.
+.reflowReviewPositions <- function(map.line, review.ids) {
+  if (!length(review.ids)) return(integer())
+  # Search from the end of the map so each line contributes its last surviving character.
+  from.end <- match(review.ids, rev(map.line), nomatch = 0L)
+  length(map.line) + 1L - from.end[from.end > 0L]
+}
+
 # Insert ambiguity markers only after all lexical and sentence decisions have been made.
-.markOutput <- function(text, ends, positions, marker) {
+.renderReflowParagraph <- function(text, ends, positions, marker) {
   # Derive sentence start positions from their end positions.
   starts <- c(1L, utils::head(ends, -1L) + 1L)
 
   # Extract sentences, retaining both original and whitespace-trimmed versions.
   raw <- substring(text, starts, ends)
   result <- trimws(raw)
+  if (!length(positions)) return(result)
 
   # Remove duplicate marker positions and arrange them in ascending order.
   positions <- sort(unique(positions))
@@ -19,8 +28,8 @@
     # Count leading whitespace removed by trimws().
     left.pad <- nchar(raw[i]) - nchar(trimws(raw[i], which = "left"))
 
-    # Convert paragraph-relative positions to trimmed sentence-relative positions.
-    # Clamp positions to the sentence boundaries and remove duplicates.
+    # Subtract the trimmed leading spaces when converting to a position within the output line. If a
+    # marker fell in whitespace that was cut away, place it at the nearest edge of the trimmed text.
     cuts <- sort(unique(pmax(0L, pmin(nchar(result[i]), at - starts[i] + 1L - left.pad))))
 
     # Split the sentence at the ambiguous positions.
