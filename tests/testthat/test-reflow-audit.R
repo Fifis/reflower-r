@@ -1,12 +1,9 @@
-# Regression tests for reflow() and its audit table.
-# Run from the package root with devtools::test(filter = "reflow-audit").
-
-# Fix the abbreviation classes so changes to the default lists cannot affect these tests.
+# Fix the abbreviation classes so changes to the default lists cannot affect these tests
 auditAbbrevs <- function() {
   list(title = c("prof", "dr"), reference = "fig", connective = "etc", flexible = "jan")
 }
 
-# Reuse small fixtures without sharing mutable test results.
+# Reuse small fixtures without sharing mutable test results
 auditText <- function() {
   c("I met Prof. John C.", "Nash. He was driving a Ford model T.", "That was unexpected.")
 }
@@ -15,7 +12,7 @@ hyphenText <- function() {
   c("  International-", "isation works. Co-", "operate now. Well-", "known facts. First-", "and second-order.")
 }
 
-# Replace the dictionary loader with a deterministic, vectorised word lookup.
+# Replace the dictionary loader with a deterministic, vectorised word lookup
 mockDictionary <- function(lang) {
   function(words) {
     tolower(words) %in% c("internationalisation", "international", "cooperate", "co", "operate",

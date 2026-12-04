@@ -30,17 +30,25 @@
 #'   [learnAbbreviations()] to suggest forms for manual addition to a class.
 #' @param lang Dictionary language. `UK`, `GB` and `EN` select British English; `USA` selects American English.
 #'   Only the first supplied value is used. Dictionaries are loaded only for wrapped words that need checking.
-#' @param mark Add a review marker at ambiguous hyphen joins?
+#' @param mark Add a review marker at ambiguous hyphen and paragraph decisions?
+#'   Paragraph markers follow the preceding physical line, including at the end of an inferred paragraph.
 #' @param marker Non-empty, single-line character string inserted literally when `mark = TRUE`.
 #' @param audit Which decisions to include in the audit table: `"all"` (default) or `"ambiguous"`.
 #'   Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.
+#' @param paragraphs How to find paragraphs. `"blank"` uses whitespace-only lines. `"indent"` uses indentation
+#'   and can join across page gaps. `"both"` uses either signal, with blank lines taking priority.
+#' @param indent.min Minimum number of visual columns above the baseline for an indentation candidate.
+#' @param indent.base Baseline indentation in visual columns. `NULL` uses the smallest indent among nonblank lines.
+#' @param indent.capital With `"prefer"`, look for an opening capital or terminal punctuation on the preceding line.
+#'   `"required"` requires a capital and `"ignore"` accepts indentation alone. Opening quotes and brackets are skipped.
+#' @param tab.width Number of visual columns between tab stops when measuring indentation.
 #' @details At a physical wrap, remove the hyphen when the joined word is recognised and either fragment is rejected.
 #'   Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
 #'   as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
 #'   Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
 #'
 #'   The audit records both accepted and rejected sentence candidates, decisions at wrapped hyphens,
-#'   paragraph-ending hyphens, and forced paragraph boundaries. Ambiguity flags are heuristic review signals,
+#'   paragraph-ending hyphens, and paragraph decisions. Ambiguity flags are heuristic review signals,
 #'   not probabilities of error. Sentence ambiguity does not affect the current segmentation or marker placement.
 #'   The audit is independent of `mark`: neither its coordinates nor its context contain inserted markers.
 #'
@@ -48,7 +56,8 @@
 #'   before whitespace normalisation, joining, hyphen removal or marker insertion. Embedded newlines are
 #'   expanded into physical lines first; tabs count as one character, not a visual tab stop.
 #'   Sentence records point to the first character of the punctuation run, hyphen records to the original hyphen,
-#'   and blank-paragraph records to the first non-whitespace character of the new paragraph.
+#'   and paragraph decisions to the first non-whitespace character of the line being considered.
+#'   A split is recorded against the new paragraph and a keep against the continuing paragraph.
 #'   A forced paragraph ending without terminal punctuation points to its last character.
 #'   Audit IDs have the form `line:column:kind` and refer to the unchanged input.
 #'
@@ -61,6 +70,7 @@
 #'       Hyphen alternatives may contain several choices separated by ` | `. Context is unmarked.}
 #'     \item{`summary`}{List containing counts of paragraphs, sentences, decisions and ambiguous decisions,
 #'       counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
+#'       `paragraph.mode`, `indent.baseline` and `paragraph.end.lines` describe the chosen paragraph grouping.
 #'       Counts include all recorded decisions even when `audit = "ambiguous"`.}
 #'   }
 #' @export
@@ -70,8 +80,12 @@
 #' writeLines(result$text)
 #' result$audit
 #' result$summary
+#' indented <- c("    A paragraph starts here", "and continues here.", "    This starts another paragraph.")
+#' writeLines(reflow(indented, paragraphs = "indent")$text)
 reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN"),
-                   mark = FALSE, marker = "!CHECK!", audit = c("all", "ambiguous")) {
+                   mark = FALSE, marker = "!CHECK!", audit = c("all", "ambiguous"),
+                   paragraphs = c("blank", "indent", "both"), indent.min = 2L, indent.base = NULL,
+                   indent.capital = c("prefer", "required", "ignore"), tab.width = 8L) {
 
   # --- 1. Validate arguments and initialise -----------------------------------
 
@@ -87,19 +101,31 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   }
   marker <- enc2utf8(marker)
   audit <- match.arg(audit)
+  paragraphs <- match.arg(paragraphs)
+  indent.capital <- match.arg(indent.capital)
+  if (!is.numeric(indent.min) || length(indent.min) != 1L || !is.finite(indent.min) || indent.min < 1) {
+    stop("indent.min must be a number of at least one visual column.")
+  }
+  if (!is.null(indent.base) &&
+      (!is.numeric(indent.base) || length(indent.base) != 1L || !is.finite(indent.base) || indent.base < 0)) {
+    stop("indent.base must be NULL or a non-negative number of visual columns.")
+  }
+  if (!is.numeric(tab.width) || length(tab.width) != 1L || !is.finite(tab.width) ||
+      tab.width < 1 || tab.width != floor(tab.width)) {
+    stop("tab.width must be a positive whole number.")
+  }
 
   # Defer dictionary loading until a wrapped word actually needs checking.
   dictionary <- NULL
-  result <- character()
   rows <- list()
-  paragraph <- 0L
   sentences.count <- 0L
 
   # Append a decision to the audit without changing the text or the chosen action.
-  # The closure uses the current paragraph number and the original source coordinates.
-  record <- function(line, column, kind, rule, choice, alternative, ambiguous, evidence, context) {
+  # Paragraph decisions supply their group number directly because they are recorded before reflow.
+  record <- function(line, column, kind, rule, choice, alternative, ambiguous, evidence, context,
+                     paragraph.number = paragraph) {
     rows[[length(rows) + 1L]] <<- data.frame(
-      id = paste(line, column, kind, sep = ":"), paragraph = paragraph, line = as.integer(line),
+      id = paste(line, column, kind, sep = ":"), paragraph = paragraph.number, line = as.integer(line),
       column = as.integer(column), kind = kind, rule = rule, choice = choice, alternative = alternative,
       ambiguous = ambiguous, evidence = evidence, context = context, stringsAsFactors = FALSE)
     invisible(NULL)
@@ -110,9 +136,12 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Split into physical lines first, so blank lines and embedded newlines count in the source coordinates.
   text <- gsub("\r\n?", "\n", paste(enc2utf8(x), collapse = "\n"))
   physical <- strsplit(text, "\n", fixed = TRUE)[[1L]]
-  blank <- grepl("^\\h*$", physical, perl = TRUE)
-  paragraphs <- unname(split(which(!blank), cumsum(blank)[!blank]))
   normalised <- trimws(gsub("[\\h\\v]+", " ", physical, perl = TRUE))
+  grouping <- .reflowParagraphs(physical, normalised, paragraphs, indent.min, indent.base, indent.capital,
+                                tab.width, record)
+  groups <- grouping$groups
+  review.lines <- if (mark && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
+  output <- vector("list", length(groups))
 
   # Likely sentence starters help distinguish terminal periods from abbreviations.
   starters <- c("I", "He", "She", "It", "We", "They", "You", "The", "This", "That", "These", "Those",
@@ -120,22 +149,14 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                 "Thus", "Meanwhile", "Although", "When", "After", "Before", "If", "For", "In", "On", "At",
                 "As", "A", "An", "What", "Who", "Why", "How", "Next", "Instead", "Finally")
 
-  for (ids in paragraphs) {
+  for (paragraph in seq_along(groups)) {
 
     # --- 3. Reconstruct the paragraph and its source-coordinate map -----------
 
-    # Retain physical line numbers even when whitespace-only lines are discarded.
-    ids <- ids[nzchar(normalised[ids])]
-    if (!length(ids)) next
-    paragraph <- paragraph + 1L
+    # Paragraph groups retain the physical line numbers of their content.
+    ids <- groups[[paragraph]]
     lines <- normalised[ids]
     columns <- lapply(physical[ids], .reflowColumns)
-
-    # A paragraph break is mandatory; anchor it at the start of the new paragraph.
-    if (paragraph > 1L) {
-      record(ids[1L], columns[[1L]][1L], "paragraph", "P_BLANK", "split", "", FALSE,
-             "Blank-line separator; paragraph boundary is mandatory.", substr(lines[1L], 1L, 70L))
-    }
 
     # map.line[k] and map.column[k] locate character k of the reconstructed paragraph in the original input.
     # Inter-line spaces have NA coordinates; collapsed within-line spaces have NA columns.
@@ -252,11 +273,18 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
       }
     }
 
-    # A paragraph-ending hyphen cannot be reconstructed across a blank line.
+    # A paragraph-ending hyphen cannot be repaired across a chosen paragraph boundary.
     if (grepl("[-\u2010\u2011\u00ad]$", p, perl = TRUE)) {
       record(utils::tail(map.line, 1L), utils::tail(map.column, 1L), "hyphen", "H_ORPHAN", "keep", "", TRUE,
              "No same-paragraph continuation; inspect the original text.", substr(p, max(1L, nchar(p) - 69L), nchar(p)))
       if (mark) mark.positions <- c(mark.positions, nchar(p))
+    }
+
+    # Find the end of each flagged physical line in the reconstructed text, after any hyphen removal.
+    review.ids <- ids[review.lines[ids]]
+    if (length(review.ids)) {
+      from.end <- match(review.ids, rev(map.line), nomatch = 0L)
+      mark.positions <- c(mark.positions, length(map.line) + 1L - from.end[from.end > 0L])
     }
 
     # --- 5. Identify candidate sentence boundaries ----------------------------
@@ -396,8 +424,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
     # Markers are rendered last: they cannot affect dictionary checks, segmentation or audit coordinates.
     if (mark && length(mark.positions)) sentences <- .markOutput(p, ends, mark.positions, marker)
-    if (length(result)) result <- c(result, "")
-    result <- c(result, sentences)
+    # Collect paragraphs separately so each can be joined to the output in one pass.
+    output[[paragraph]] <- c(if (paragraph > 1L) "", sentences)
   }
 
   # --- 8. Assemble the audit and summary --------------------------------------
@@ -408,11 +436,14 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   rownames(log) <- NULL
 
   # Compute summary counts BEFORE filtering the audit, so the counts always describe the entire run.
-  summary <- list(paragraphs = paragraph, sentences = sentences.count, decisions = nrow(log),
+  summary <- list(paragraphs = length(groups), sentences = sentences.count, decisions = nrow(log),
                   ambiguous = sum(log$ambiguous), by_kind = table(log$kind), by_rule = table(log$rule),
-                  dictionary_language = lang, dictionary_loaded = !is.null(dictionary))
+                  dictionary_language = lang, dictionary_loaded = !is.null(dictionary),
+                  paragraph.mode = paragraphs, indent.baseline = grouping$baseline,
+                  paragraph.end.lines = vapply(groups, function(ids) utils::tail(ids, 1L), integer(1)))
   if (audit == "ambiguous") log <- log[log$ambiguous, , drop = FALSE]
   rownames(log) <- NULL
 
-  list(text = result, audit = log, summary = summary)
+  text <- if (length(output)) unlist(output, use.names = FALSE) else character()
+  list(text = text, audit = log, summary = summary)
 }
