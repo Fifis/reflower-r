@@ -38,11 +38,31 @@
        upper = grepl("^\\p{Lu}", after, perl = TRUE), lower = grepl("^\\p{Ll}", after, perl = TRUE),
        number = grepl("^\\p{N}", after, perl = TRUE), closer = end > pos + nchar(punct) - 1L,
        preceding = if (nzchar(before)) substr(before, nchar(before), nchar(before)) else "",
-       gap = gap, tail.text = tail.text, after = after, new.physical = new.physical, protected = in.token)
+       gap = gap, before = before, tail.text = tail.text, after = after, new.physical = new.physical,
+       protected = in.token)
+}
+
+# Decide whether a full stop after a known month abbreviation ends the sentence.
+.monthEndsSentence <- function(candidate, aggressive) {
+  # A day is 1 to 31, with an optional leading zero or ordinal suffix. A four-digit year also suggests a date.
+  day <- "(?:0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?"
+  # Match a whole token after ordinary spacing. Exclude units, decimals and thousands separators.
+  date.right <- paste0("^\\h+(?:", day, "|[1-9][0-9]{3})(?![\\p{L}\\p{M}\\p{N}_]|[.,][0-9])")
+  if (!candidate$closer && candidate$number &&
+      grepl(date.right, candidate$tail.text, ignore.case = TRUE, perl = TRUE)) return(FALSE)
+
+  # A familiar starter, a closing mark or a number outside the date pattern favours a boundary.
+  if (candidate$starter || candidate$closer || candidate$number) return(TRUE)
+
+  # A separate day token before the month keeps a phrase such as the 12 Sept. London edition together.
+  # The look-behind excludes digits attached to a word, a longer number or a decimal point.
+  before.month <- substr(candidate$before, 1L, nchar(candidate$before) - nchar(candidate$word))
+  date.left <- paste0("(?<![\\p{L}\\p{M}\\p{N}_.])", day, "\\h+$")
+  aggressive && !grepl(date.left, before.month, ignore.case = TRUE, perl = TRUE)
 }
 
 # Abbreviation classes can veto a split after a single period. The first matching class takes precedence.
-.periodAbbreviation <- function(candidate, abbreviations) {
+.periodAbbreviation <- function(candidate, abbreviations, aggressive) {
   word <- candidate$word
   lower.word <- tolower(word)
   starter <- candidate$starter
@@ -55,8 +75,13 @@
   if (lower.word %in% abbreviations$connective) {
     return(list(rule = "S_CONNECTIVE", keep = !starter || !lower.word %in% c("al", "vs", "v"), chk12 = TRUE))
   }
-  # Dotted acronyms and initials may terminate a sentence, especially before common starters.
+  # Month spellings can also be names. Check the date context before applying the general flexible rule.
   flexible <- lower.word %in% abbreviations$flexible
+  if (flexible && lower.word %in% .month.abbreviations && (candidate$number || candidate$upper)) {
+    return(list(rule = "S_MONTH", keep = !.monthEndsSentence(candidate, aggressive), chk12 = TRUE))
+  }
+
+  # Dotted acronyms and initials may terminate a sentence, especially before common starters.
   dotted <- grepl("^(?:\\p{L}\\.)+\\p{L}$", word, perl = TRUE)
   initial <- grepl("^\\p{Lu}$", word, perl = TRUE)
   if (!flexible && !dotted && !initial) return(NULL)
@@ -95,7 +120,7 @@
   numeric <- grepl("^\\p{N}+(?:\\.\\p{N}+)*$", word, perl = TRUE)
   initial <- grepl("^\\p{Lu}$|^(?:\\p{L}\\.)+\\p{L}$", word, perl = TRUE)
   ellipsis <- grepl("^(?:\\.{2,}|\u2026+)$", candidate$punct, perl = TRUE)
-  abbreviation <- if (single.period) .periodAbbreviation(candidate, abbreviations) else NULL
+  abbreviation <- if (single.period) .periodAbbreviation(candidate, abbreviations, aggressive) else NULL
   split <- FALSE
   ambiguous <- TRUE
 

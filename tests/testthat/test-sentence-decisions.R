@@ -163,7 +163,37 @@ test_that("a missing space after a decimal does not split the number itself", {
   .expectSentenceDecision(r, "S_NUMBER_OR_LIST", "split")
 })
 
-test_that("We distinguish (or not) between Jan the name and Jan the January", {
-  r <- .sentenceTestReflow("His name was Jan. Full name Paderewski Jan. He was not born on Jan. 31 in Kuryliwka.")
-  expect_length(r$text, 3)
+test_that("Jan can end a sentence as a name or continue as a date", {
+  # Jan is used twice as a personal name and once as a month abbreviation.
+  sentences <- c("His name was Jan.", "Full name Paderewski Jan.", "He was not born on Jan. 31 in Kuryliwka.")
+  x <- paste(sentences, collapse = " ")
+  likely <- .sentenceTestReflow(x)
+  conservative <- .sentenceTestReflow(x, aggressive = FALSE)
+
+  # A bare capital tips the decision only in aggressive mode. The known starter and the date work in both modes.
+  expect_identical(likely$text, sentences)
+  expect_identical(likely$audit$choice[likely$audit$rule == "S_MONTH"], c("split", "split", "keep"))
+  expect_identical(conservative$text, c(paste(sentences[1L], sentences[2L]), sentences[3L]))
+  expect_identical(conservative$audit$choice[conservative$audit$rule == "S_MONTH"], c("keep", "split", "keep"))
+})
+
+test_that("month abbreviations use plausible days and years on either side", {
+  # Use the default abbreviation list to exercise the two spellings for September.
+  sentences <- c("The 12 Sept. London edition carried the story.", "It was printed in Sep. 2025.",
+                 "The reprint appeared on Sept. 3rd.", "It sold out on 4 Sept.", "He wrote about it.")
+  r <- reflow(paste(sentences, collapse = " "), repair.unmarked = FALSE, layout = "ignore")
+
+  # A strong starter can still indicate a boundary after a day-first date.
+  expect_identical(r$text, sentences)
+  expect_identical(r$audit$choice[r$audit$rule == "S_MONTH"], c("keep", "keep", "keep", "split"))
+})
+
+test_that("a month form can end a sentence before a number", {
+  # An out-of-range day and a number after a closing quote both favour a split.
+  sentences <- c("His name was Jan.", "42 guests applauded.", "\u201cMy name is Jan.\u201d", "31 guests applauded.")
+  r <- .sentenceTestReflow(paste(sentences, collapse = " "))
+
+  expect_identical(r$text, sentences)
+  .expectSentenceDecision(r, "S_MONTH", "split")
+  expect_equal(sum(r$audit$rule == "S_MONTH"), 2L)
 })

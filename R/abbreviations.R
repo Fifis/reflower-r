@@ -1,3 +1,6 @@
+# Month abbreviations are also used by the date rule in the sentence cascade.
+.month.abbreviations <- c("jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec")
+
 #' Default English abbreviation classes
 #'
 #' The rule cascade treats titles, references, connectives, and flexible
@@ -15,7 +18,10 @@ abbrevs <- function() {
     title = c("mr", "mrs", "ms", "mx", "dr", "prof", "rev", "hon", "sr", "jr", "st", "gen", "col", "lt", "sgt", "capt", "rep", "sen", "gov", "pres", "fr", "br", "messrs", "mme", "mlle"),
     reference = c("fig", "figs", "eq", "eqs", "no", "nos", "vol", "vols", "pp", "p", "ch", "chap", "sec", "secs", "art", "arts", "ref", "refs", "tab", "ex", "app", "para", "pt", "pts", "line", "l", "ll"),
     connective = c("e.g", "i.e", "viz", "cf", "vs", "v", "sc", "et al", "al", "ca", "approx"),
-    flexible = c("etc", "inc", "ltd", "corp", "co", "assn", "dept", "univ", "ave", "blvd", "rd", "misc", "est", "a.m", "p.m", "u.s", "u.k", "u.s.a", "ph.d", "m.d", "b.c", "a.d", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec", "mon", "tue", "wed", "thu", "fri", "sat", "sun", "in", "ft", "oz", "lb", "lbs", "min", "hr", "hrs", "cm", "mm", "km", "m", "s", "sq", "cu")
+    flexible = c("etc", "inc", "ltd", "corp", "co", "assn", "dept", "univ", "ave", "blvd", "rd", "misc", "est",
+                 "a.m", "p.m", "u.s", "u.k", "u.s.a", "ph.d", "m.d", "b.c", "a.d", .month.abbreviations,
+                 "mon", "tue", "wed", "thu", "fri", "sat", "sun", "in", "ft", "oz", "lb", "lbs", "min", "hr",
+                 "hrs", "cm", "mm", "km", "m", "s", "sq", "cu")
   )
 }
 

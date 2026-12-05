@@ -1,8 +1,8 @@
 #' Reflow hard-wrapped text into sentences
 #'
-#' Join physical lines within each paragraph, then split after terminal
-#' punctuation before a capital letter or number. Abbreviation classes and
-#' likely sentence starters help distinguish non-terminal periods.
+#' Join physical lines within each paragraph, then infer sentence boundaries
+#' from punctuation and nearby text. Abbreviation classes and likely sentence
+#' starters help distinguish non-terminal periods.
 #'
 #' @param x Character vector of physical lines, or a string containing newlines.
 #' @param abbreviations Editable abbreviation classes from [abbrevs()]. Use
@@ -14,7 +14,7 @@
 #'   With `group.quotes = TRUE`, markers also flag sentence boundaries kept inside speech.
 #' @param marker Non-empty, single-line character string inserted literally when `mark = TRUE`.
 #' @param audit Which decisions to include in the audit table: `"all"` (default) or `"ambiguous"`.
-#'   Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.
+#'   Ordinary whitespace joins are omitted. Sentence decisions include internal punctuation such as decimal points.
 #' @param paragraphs How to find paragraphs. `"blank"` uses whitespace-only lines. `"indent"` uses indentation
 #'   and can join across page gaps. `"both"` uses either signal, with blank lines taking priority.
 #' @param indent.min Minimum number of visual columns above the baseline for an indentation candidate.
@@ -26,8 +26,9 @@
 #' @param layout With `"audit"`, record layout hints. `"johnflux"` also creates output line breaks at those hints.
 #'   `"ignore"` suppresses layout hints. Paragraph boundaries take priority in all three modes.
 #' @param group.quotes Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.
-#' @param aggressive Allow word repairs based on weaker evidence, such as a known suffix or a frequency difference
-#'   between two spellings found in the document. Use `FALSE` to favour retaining hyphens and spaces in those cases.
+#' @param aggressive Allow weaker evidence to guide word repairs and sentence splits. Examples include common
+#'   suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
+#'   space. Use `FALSE` to favour retaining hyphens and spaces and to make fewer tentative sentence splits.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
 #'   joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
 #'   requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
@@ -38,6 +39,11 @@
 #'   `repair.unmarked` and `aggressive` must be true, the joined spelling must be recognised, and at least one
 #'   separate fragment must be rejected. If no dictionary is available, this check is skipped.
 #'   Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
+#'
+#'   A month abbreviation followed by a plausible day or year stays with the date, as in `Jan. 31`.
+#'   A preceding day favours keeping the text together before a bare capital, as in `12 Sept. London edition`.
+#'   Common sentence starters and closing marks favour a split. With `aggressive = FALSE`, a bare capital
+#'   supplies too little evidence to split after a month form. These decisions are recorded as `S_MONTH`.
 #'
 #'   The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 #'   Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.

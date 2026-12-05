@@ -38,7 +38,7 @@ With \code{group.quotes = TRUE}, markers also flag sentence boundaries kept insi
 \item{marker}{Non-empty, single-line character string inserted literally when \code{mark = TRUE}.}
 
 \item{audit}{Which decisions to include in the audit table: \code{"all"} (default) or \code{"ambiguous"}.
-Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.}
+Ordinary whitespace joins are omitted. Sentence decisions include internal punctuation such as decimal points.}
 
 \item{paragraphs}{How to find paragraphs. \code{"blank"} uses whitespace-only lines. \code{"indent"} uses indentation
 and can join across page gaps. \code{"both"} uses either signal, with blank lines taking priority.}
@@ -59,8 +59,9 @@ and can join across page gaps. \code{"both"} uses either signal, with blank line
 
 \item{group.quotes}{Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.}
 
-\item{aggressive}{Allow word repairs based on weaker evidence, such as a known suffix or a frequency difference
-between two spellings found in the document. Use \code{FALSE} to favour retaining hyphens and spaces in those cases.}
+\item{aggressive}{Allow weaker evidence to guide word repairs and sentence splits. Examples include common
+suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
+space. Use \code{FALSE} to favour retaining hyphens and spaces and to make fewer tentative sentence splits.}
 }
 \value{
 A list with three components:
@@ -77,9 +78,9 @@ Counts include all recorded decisions even when \code{audit = "ambiguous"}.}
 }
 }
 \description{
-Join physical lines within each paragraph, then split after terminal
-punctuation before a capital letter or number. Abbreviation classes and
-likely sentence starters help distinguish non-terminal periods.
+Join physical lines within each paragraph, then infer sentence boundaries
+from punctuation and nearby text. Abbreviation classes and likely sentence
+starters help distinguish non-terminal periods.
 }
 \details{
 At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
@@ -92,6 +93,11 @@ A wrap next to punctuation can join without a space. To join an unmarked word au
 \code{repair.unmarked} and \code{aggressive} must be true, the joined spelling must be recognised, and at least one
 separate fragment must be rejected. If no dictionary is available, this check is skipped.
 Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
+
+A month abbreviation followed by a plausible day or year stays with the date, as in \code{Jan. 31}.
+A preceding day favours keeping the text together before a bare capital, as in \code{12 Sept. London edition}.
+Common sentence starters and closing marks favour a split. With \code{aggressive = FALSE}, a bare capital
+supplies too little evidence to split after a month form. These decisions are recorded as \code{S_MONTH}.
 
 The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.
