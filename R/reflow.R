@@ -162,7 +162,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
-  # Keep ALTO metadata before the lines are pasted together, which drops attributes.
+  # Save the ALTO metadata before pasting drops attributes. readAlto() supplies one element per physical
+  # line, so the join pass can look up the complete word by its original line number.
   alto <- attr(x, "alto.hyphens", exact = TRUE)
   if (!is.null(alto) && !(is.data.frame(alto) && all(c("line", "subs.content") %in% names(alto)))) {
     stop("The alto.hyphens attribute must be a data frame with columns line and subs.content.")
@@ -230,7 +231,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
   custom.dictionary <- !is.null(dictionary)
   dictionary <- .newReflowDictionary(lang, petals[["J_UNMARKED_WORD"]], dictionary)
-  # Further hyphen evidence: listed hyphenated spellings, the other dialect's verdicts and hyphenation patterns.
+  # Pass three lookups to the join pass: exact hyphenated spellings, the other dialect's verdicts and
+  # allowed break points. The active petals decide which lookups to use. Optional resources load on demand.
   support <- list(entry = dictionary$entry, dialect = dictionary$dialect, pattern = .newReflowHyphenation(lang))
   # The audit also applies the user's overrides: each recorded decision returns the choice to carry out.
   decisions <- .newReflowAudit(overrides)
@@ -239,33 +241,39 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Convert Windows CRLF and bare CR to newlines, then expand embedded line breaks into physical lines.
   text <- gsub("\r\n?", "\n", paste(enc2utf8(x), collapse = "\n"))
   physical <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  # Keep the original text for the detailed result and width profile. The working lines can lose their prefixes.
   original <- physical
 
-  # Read the structure of format=flowed text before anything changes (RFC 3676, section 4.1). Leading > marks give the
-  # quote depth; after them, one leading space is space-stuffing. A line whose remaining content is exactly "-- " is
-  # the signature separator; any other line that ends in a space is flowed, and the rest are fixed. The marks are then
-  # overwritten with spaces, so every source column keeps its number.
+  # Read the sender's format=flowed signals before normalisation trims the spaces that mark soft breaks.
   flowed.info <- NULL
   if (flowed) {
+    # ^>+ counts consecutive quote marks from the first column. regexpr() returns a match length of -1
+    # for an unquoted line, so clamp that to zero before looking after the marks.
     marks <- pmax(attr(regexpr("^>+", physical), "match.length"), 0L)
     content <- substring(physical, marks + 1L)
+    # Ignore one space added by the sender to protect leading characters. Test for the exact signature
+    # separator first, because its final space must not make it a flowed line.
     content <- ifelse(startsWith(content, " "), substring(content, 2L), content)
     signature <- content == "-- "
     flowed.info <- list(depth = marks, soft = endsWith(content, " ") & !signature, signature = signature,
                         delsp = delsp)
+    # Mask the quote marks with spaces in the working lines to keep the audit columns aligned.
     for (i in which(marks > 0L)) substr(physical[i], 1L, marks[i]) <- strrep(" ", marks[i])
   }
 
-  # Remove a quotation or comment prefix by overwriting it with spaces, so that every source column keeps its
-  # number. \Q...\E quotes the prefix literally. The prefix may follow leading whitespace (\h*), and at the end
-  # of a line it may lack its trailing spaces, as in a bare > that marks an empty quoted line.
+  # Mask a literal quotation or comment prefix before indentation and sentence analysis.
   prefixed <- NULL
   if (!is.null(prefix)) {
+    # \Q...\E treats the prefix as literal text. ^\h* allows indentation before it. The optional second
+    # branch ends at $, so a bare > matches an empty quoted line without matching >word.
     bare <- sub("\\s+$", "", prefix, perl = TRUE)
     alternative <- if (nzchar(bare) && bare != prefix) paste0("|\\Q", bare, "\\E$")
     pattern <- paste0("^\\h*(?:\\Q", prefix, "\\E", alternative, ")")
     at <- regexpr(pattern, physical, perl = TRUE)
     prefixed <- at > 0L
+
+    # The match starts at column one, so its length gives the last matched column. [^\h] finds the first
+    # prefix character after indentation. Replacing just that range with spaces keeps audit columns aligned.
     ends <- attr(at, "match.length")
     starts <- regexpr("[^\\h]", physical, perl = TRUE)
     for (i in which(prefixed)) {
@@ -322,9 +330,11 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     }
     sentences <- .renderReflowParagraph(joined$text, boundaries$ends, positions, marker)
     sentences.count <- sentences.count + length(sentences)
-    # Restore the stripped prefix on every output line of a prefixed paragraph.
+    # Use the first physical line to decide whether to restore the prefix. P_PREFIX normally separates
+    # prefixed and unprefixed passages, so each output line of a quoted paragraph gets the same prefix.
     if (!is.null(prefixed) && prefixed[ids[1L]]) sentences <- paste0(prefix, sentences)
-    # Re-quote a format=flowed paragraph with its original number of marks, and keep the signature separator exact.
+    # Put back the quote depth of the paragraph's first line. Restore the signature's trailing space
+    # after rendering, because ordinary whitespace normalisation trims it.
     if (!is.null(flowed.info)) {
       if (length(ids) == 1L && flowed.info$signature[ids[1L]]) sentences <- "-- "
       depth <- flowed.info$depth[ids[1L]]

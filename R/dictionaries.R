@@ -30,19 +30,21 @@
     vapply(words, get, logical(1), envir = cache, inherits = FALSE, USE.NAMES = FALSE)
   }
 
-  # Hunspell accepts any hyphenated compound of valid words, so ask separately whether a hyphenated spelling, or
-  # a stem Hunspell derives from it with the affix rules, is listed in the dictionary file itself.
+  # Recognising two valid parts can be enough for Hunspell to accept a compound. This separate check
+  # looks for a listed hyphenated entry or a listed stem that Hunspell derives using the affix rules.
   entries <- NULL
   attr(recogniser, "hyphenated") <- function(words) {
     if (is.null(entries)) {
-      # A dictionary line holds a stem, optionally followed by / and affix flags and then by tab-separated
-      # morphological fields. An escaped \/ belongs to the stem, so only an unescaped slash starts the flags.
+      # Skip the initial word count. Remove the tab and everything after it to drop morphology fields.
+      # The negative look-behind before / excludes a slash preceded by a backslash, so only an unescaped
+      # slash starts the affix flags. Unescape slashes and index only stems with a literal hyphen.
       stems <- readLines(files[1L], encoding = "UTF-8", warn = FALSE)[-1L]
       stems <- sub("(?<!\\\\)/.*$", "", sub("\t.*$", "", stems), perl = TRUE)
       stems <- gsub("\\/", "/", stems, fixed = TRUE)
       entries <<- unique(tolower(stems[grepl("-", stems, fixed = TRUE)]))
     }
     words <- as.character(words)
+    # Check the word itself and the stems that the affix rules allow, keeping the result case-insensitive.
     found <- hunspell::hunspell_stem(words, dict = dictionary)
     tolower(words) %in% entries | vapply(found, function(stem) any(tolower(stem) %in% entries), logical(1))
   }
@@ -83,14 +85,16 @@
     }
     dictionary(words)
   }
-  # Report whether the dictionary lists a hyphenated spelling, or NA when the recogniser cannot tell.
+  # The entry check follows a positive lookup. Only recognisers that supply a hyphenated-entry
+  # method can give a verdict here, so the fallback for a custom word list is NA.
   entry <- function(words) {
     finder <- attr(dictionary, "hyphenated")
     if (is.null(finder)) return(rep(NA, length(words)))
     as.logical(finder(words))
   }
 
-  # Ask the other bundled English dictionary for its verdicts. A custom recogniser has no other dialect.
+  # Open the other bundled dictionary only when the comparison is requested. Save the outcome of the
+  # first attempt, even if the files are missing. A custom recogniser has no configured counterpart.
   dialect <- function(words) {
     if (!is.null(custom)) return(NULL)
     if (!other.attempted) {
@@ -160,7 +164,8 @@ dictionary <- function(lang = "UK", extra = character()) {
     for (recognise in recognisers) known <- known | recognise(words)
     known
   }
-  # A hyphenated spelling is listed if any dictionary lists it or it is one of the extra words.
+  # An explicitly supplied extra word counts as a listed spelling. Each configured dictionary
+  # can also confirm the entry using its own stems and affix rules.
   attr(lexicon, "hyphenated") <- function(words) {
     words <- as.character(words)
     listed <- tolower(words) %in% tolower(extra)

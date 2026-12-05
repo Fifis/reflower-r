@@ -39,7 +39,8 @@ testCorpora <- function(inputs = NULL, output.dir = NULL, ...) {
   if (!is.null(output.dir)) dir.create(output.dir, recursive = TRUE, showWarnings = FALSE)
 
   rows <- lapply(names(inputs), function(name) {
-    # Read a file as UTF-8 and checksum it as stored. Write an in-memory input to a temporary file first.
+    # The checksum identifies the input used for this run. For files it covers the stored bytes. For a vector
+    # it covers the UTF-8 text that writeLines() produces, including its line endings.
     if (files) {
       path <- inputs[[name]]
       lines <- readLines(path, encoding = "UTF-8", warn = FALSE)
@@ -51,11 +52,12 @@ testCorpora <- function(inputs = NULL, output.dir = NULL, ...) {
     }
     md5 <- unname(tools::md5sum(path))
 
-    # The detailed result is needed for the audit and the summary, whatever the caller passed.
+    # Request the detailed result because the audit and summary supply the output files and counts.
     started <- proc.time()[["elapsed"]]
     r <- reflow(lines, ..., details = TRUE)
     seconds <- proc.time()[["elapsed"]] - started
 
+    # Use the same input name for both files so audit IDs can be traced back to the source.
     if (!is.null(output.dir)) {
       writeLines(enc2utf8(r$text), file.path(output.dir, paste0(name, "-sentences.txt")), useBytes = TRUE)
       utils::write.csv(r$audit, file.path(output.dir, paste0(name, "-audit.csv")), row.names = FALSE,

@@ -24,8 +24,9 @@
     return(list(rule = "H_DASH", choice = "space", ambiguous = TRUE, evidence = "Dash at a physical line ending."))
   }
 
-  # A hyphen after a letter, followed on the next line by punctuation, belongs to a suspended form such as the
-  # pre- of pre-, peri- and post-war. Keep the hyphen and attach the punctuation without a space.
+  # In a suspended form such as pre-, peri- and post-war, punctuation can wrap to the next physical line.
+  # The left pattern ends ($) with a letter or combining mark and a visible hyphen. The right pattern
+  # starts (^) with one of the listed punctuation marks. Keep the hyphen and attach the punctuation.
   if (petals[["H_BEFORE_PUNCT"]] && grepl("[\\p{L}\\p{M}][-\u2010\u2011]$", left, perl = TRUE) &&
       grepl("^[,;:.!?)\\]}]", right, perl = TRUE)) {
     return(list(rule = "H_BEFORE_PUNCT", choice = "retain", ambiguous = TRUE,
@@ -73,16 +74,17 @@
   }
   extra <- character()
 
-  # Hunspell accepts a hyphenated form whenever both parts are words. Ask whether the dictionary actually lists
-  # the hyphenated spelling; if not, its verdict becomes unknown rather than positive.
+  # Hunspell can accept a hyphenated form on the strength of its parts. Check whether the complete
+  # hyphenated spelling has an entry of its own. A definite absence turns its positive verdict into NA
+  # so the cascade cannot use recognition of the parts as evidence for the full spelling.
   if (check.words && petals[["H_EXACT_ENTRY"]] && isTRUE(known[2L]) && !is.null(support$entry)) {
     listed <- support$entry(candidates[2L])
     extra <- c(extra, paste0("hyphenated-entry=", listed))
     if (isFALSE(listed)) known[2L] <- NA
   }
 
-  # Count the evidence of the other English dictionary separately and note when the dialects disagree about the
-  # joined or the hyphenated spelling.
+  # Record all four verdicts from the other dialect. Flag disagreement only for the two complete
+  # spellings with known verdicts after the entry check above. The primary evidence still drives the choice.
   if (check.words && petals[["H_DIALECTS"]] && !is.null(support$dialect)) {
     other <- support$dialect(candidates)
     if (!is.null(other)) {
@@ -163,8 +165,8 @@
   # Two valid fragments can form a productive compound even when neither complete form is recognised.
   if (petals[["H_COMPOUND"]] && both.fragments) return(list(rule = "H_COMPOUND", choice = "retain"))
 
-  # When the dictionary gives no positive verdict, a break allowed by the hyphenation patterns favours a
-  # discretionary hyphen. Like the suffix rule below, this is weak evidence.
+  # Try the pattern only after the spelling and compound rules. When neither complete spelling is
+  # recognised, a permitted break weakly favours dehyphenation. The suffix rule is the next fallback.
   if (petals[["H_PATTERN"]] && !joined && !hyphenated && isTRUE(pattern)) {
     return(list(rule = "H_PATTERN", choice = "drop"))
   }
@@ -210,11 +212,12 @@
   }
 }
 
-# Parse the lines of a Hyphen (LibreOffice) pattern file. The first line names the encoding, keyword lines set the
-# minimum fragment lengths, and every other line is a Liang pattern such as `hen5at`: letters with digits between
-# them. A digit gives the value of the gap before the following letter; an odd maximum value allows a break.
+# Parse a Hyphen (LibreOffice) pattern file. The first line names the encoding and the directives can set
+# the minimum fragment lengths. The ordinary Liang patterns use digits to weight gaps between letters.
 .parseHyphenation <- function(lines) {
   lines <- trimws(lines[-1L])
+  # A setting is a keyword followed by horizontal space (\h+) and an integer on the rest of the line.
+  # Strip that leading token (\S+) and its spacing to leave the number, for example 2 in LEFTHYPHENMIN 2.
   setting <- function(name, default) {
     hit <- grep(paste0("^", name, "\\h+[0-9]+$"), lines, value = TRUE, perl = TRUE)
     if (length(hit)) as.integer(sub("^\\S+\\h+", "", hit[1L], perl = TRUE)) else default
@@ -222,12 +225,15 @@
   left.min <- setting("LEFTHYPHENMIN", 2L)
   right.min <- setting("RIGHTHYPHENMIN", 3L)
 
-  # Drop empty lines, % comments, upper-case keyword lines and non-standard patterns, which contain a slash.
+  # Keep ordinary patterns. Skip empty lines, % comments, directive lines beginning with three or more
+  # capitals, and slash-bearing patterns whose replacement instructions need a different parser.
   keep <- nzchar(lines) & !startsWith(lines, "%") & !grepl("^[A-Z]{3,}", lines) & !grepl("/", lines, fixed = TRUE)
   lines <- lines[keep]
   keys <- gsub("[0-9]", "", lines)
 
-  # Convert each pattern into one value per gap: before each letter and after the last one.
+  # Strip digits from the matching key and save them in an array of gaps, including the two edges.
+  # Counting the non-digits seen up to each digit gives the gap index after adding one for the leading
+  # edge. For hen5at the key is henat and 5 goes in gap 4, between n and a. Unspecified gaps stay zero.
   values <- lapply(strsplit(lines, "", fixed = TRUE), function(chars) {
     digit <- grepl("[0-9]", chars)
     gap <- cumsum(!digit) + 1L
@@ -235,6 +241,7 @@
     out[gap[digit]] <- as.integer(chars[digit])
     out
   })
+  # Index by character sequence so matching code can look up only the substrings of the word.
   patterns <- list2env(stats::setNames(values, keys), hash = TRUE)
   list(patterns = patterns, max.length = max(c(0L, nchar(keys))), left.min = left.min, right.min = right.min)
 }
@@ -244,10 +251,12 @@
   word <- tolower(word)
   size <- nchar(word)
   if (size < 2L) return(integer())
-  # Pad the word with dots, which mark word edges in the patterns, and take the maximum value at each gap.
+  # Literal dots represent word edges in the patterns, so pad the word before matching.
   chars <- strsplit(paste0(".", word, "."), "", fixed = TRUE)[[1L]]
   n <- length(chars)
   values <- integer(n + 1L)
+  # Try each substring up to the longest pattern. Align any match's gap weights with the padded word
+  # and keep the maximum at each gap so that a stronger weight overrides a weaker one.
   for (i in seq_len(n)) {
     for (j in i:min(n, i + hyphenation$max.length - 1L)) {
       found <- hyphenation$patterns[[paste(chars[i:j], collapse = "")]]
@@ -257,7 +266,9 @@
       }
     }
   }
-  # The gap after the k-th letter of the word is the gap before character k + 2 of the padded word.
+  # Gap k + 2 in the padded word follows letter k of the original word, because dot padding shifts
+  # the letters by one and the gap array includes the leading edge. An odd maximum permits the break
+  # if the fragments also meet the configured minimum lengths. An even weight blocks it.
   k <- seq_len(size - 1L)
   k[values[k + 2L] %% 2L == 1L & k >= hyphenation$left.min & size - k >= hyphenation$right.min]
 }
@@ -287,6 +298,8 @@
       hyphenation <<- .loadHyphenation(lang)
     }
     word <- paste0(left, right)
+    # Test the whole joined spelling for Unicode letters and combining marks. Hyphens or other
+    # punctuation make this pattern check inapplicable. The size of the left fragment locates the break.
     if (is.null(hyphenation) || !grepl("^[\\p{L}\\p{M}]+$", word, perl = TRUE)) return(NA)
     nchar(left) %in% .hyphenationPoints(word, hyphenation)
   }
@@ -295,12 +308,16 @@
 # Settle a wrap with the complete word that ALTO OCR metadata records for a hyphenated word part (SUBS_CONTENT).
 # Compare it with the joined and the hyphenated spellings of the fragments around the wrap, ignoring case.
 .altoDecision <- function(left, right, word) {
+  # Remove only the final hyphen for the comparison, so any earlier ones remain part of the word.
   visible <- grepl("[-\u2010\u2011\u00ad]$", left, perl = TRUE)
   stem <- sub("[-\u2010\u2011\u00ad]$", "", left, perl = TRUE)
-  # A fragment is a run of letters, marks, digits, apostrophes and hyphens touching the wrap.
+  # The anchors ($ on the left, ^ on the right) limit the fragments to the words touching the wrap.
+  # ALTO can describe words that contain digits, apostrophes or internal hyphens as well as letters.
   left.word <- regmatches(stem, regexpr("[\\p{L}\\p{M}\\p{N}'\u2019-]+$", stem, perl = TRUE))
   right.word <- regmatches(right, regexpr("^[\\p{L}\\p{M}\\p{N}'\u2019-]+", right, perl = TRUE))
   if (!length(left.word) || !length(right.word)) return(NULL)
+  # A recognised ALTO spelling can join an unmarked split or settle whether a visible hyphen
+  # belongs in the complete word. A mismatch leaves the decision to the other wrap rules.
   key <- tolower(word)
   choice <- if (key == tolower(paste0(left.word, right.word))) {
     if (visible) "drop" else "retain"

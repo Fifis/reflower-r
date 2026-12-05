@@ -13,11 +13,14 @@
   indent
 }
 
-# Decide whether a document uses hanging indents, as in a bibliography: each entry starts at the baseline and
-# continues indented. The first line must be at the baseline, at least two indented runs must occur, and indented
-# runs must be on average at least as long as baseline runs. First-line indentation gives the opposite pattern.
+# A hanging indent starts an entry at the baseline and indents its continuation lines, as in a bibliography.
+# Use the document-wide pattern to distinguish these continuations from indented first lines.
 .hangingIndent <- function(indented) {
+  # Require the first line to be below the indented-line threshold, where a new entry would start.
   if (length(indented) < 2L || indented[1L]) return(FALSE)
+
+  # rle() groups consecutive lines with the same indentation status. Each run has a length and a TRUE/FALSE
+  # value. Require at least two indented runs, whose average length is at least that of the baseline runs.
   runs <- rle(indented)
   sum(runs$values) >= 2L && mean(runs$lengths[runs$values]) >= mean(runs$lengths[!runs$values])
 }
@@ -43,14 +46,15 @@
   blank.gap <- following - previous > 1L
   rule <- rep("", length(following))
   if (petals[["P_BLANK"]]) rule[blank.gap] <- "P_BLANK"
-  # Lines with and without the stripped prefix belong to different paragraphs, as quoted and unquoted text do.
+  # Compare consecutive nonblank lines by their physical line numbers. Gaining or losing a stripped prefix
+  # separates quoted text from a reply. An existing blank-line decision takes precedence.
   if (petals[["P_PREFIX"]] && !is.null(prefixed)) {
     rule[rule == "" & prefixed[following] != prefixed[previous]] <- "P_PREFIX"
   }
 
-  # In format=flowed text (RFC 3676), the line structure is authoritative. The signature separator stands alone,
-  # a change of quote depth ends a paragraph even after a flowed line, and a fixed line, without a trailing
-  # space, ends its paragraph.
+  # At boundaries still open, use the sender's format=flowed cues before applying indentation rules.
+  # A signature splits on either side. Next compare the quote depths, then check whether the previous
+  # line is fixed, which means it carries no soft-break space at its end.
   flowed.rules <- c("P_SIGNATURE", "P_QUOTE_DEPTH", "P_FLOWED")
   if (!is.null(flowed)) {
     if (petals[["P_SIGNATURE"]]) {
@@ -63,7 +67,9 @@
   }
 
   if (inspect && length(following)) {
-    # An enabled blank-line petal takes priority. The case petal can veto an indentation candidate.
+    # Consider only boundaries that the blank-line and prefix rules have left open.
+    # For the case check, skip opening quotes and brackets before testing for a Unicode capital (\p{Lu}).
+    # The preceding line can end in terminal punctuation followed by any number of closing quotes or brackets.
     candidate <- rule == "" & indent[-1L] - baseline >= indent.min
     first.text <- sub("^[\u201c\u2018\"'(\\[\\{]+", "", normalised[following], perl = TRUE)
     capital <- grepl("^\\p{Lu}", first.text, perl = TRUE)
@@ -73,7 +79,8 @@
     if (petals[["P_INDENT"]]) rule[candidate & (allow | !case.gate)] <- "P_INDENT"
     if (case.gate) rule[candidate & !allow] <- "P_INDENT_CASE"
 
-    # In a hanging-indent document, indented lines continue an entry and each line at the baseline starts one.
+    # Classify each line by its visual indent above the baseline. In a hanging layout, a line below the threshold
+    # starts an entry. Reverse the first-line indentation decisions while preserving blank-line and prefix breaks.
     indented <- indent - baseline >= indent.min
     hanging <- petals[["P_HANGING"]] && .hangingIndent(indented)
     if (hanging) {
@@ -87,12 +94,14 @@
     page.gap <- form.feed[following] | (feed.count[following - 1L] > feed.count[previous])
     if (petals[["P_PAGE_GAP"]]) rule[rule == "" & (blank.gap | page.gap)] <- "P_PAGE_GAP"
 
-    # Within a paragraph, the second line sets the body indentation, as in fmt's crown margin: the first line may
-    # be indented differently, but a later change of at least `indent.min` columns starts a new paragraph. Walk the
-    # boundaries in order, because each new paragraph sets its own body indentation.
+    # Establish the expected body indentation separately for each paragraph, as in fmt's crown margin.
+    # The first line can have its own indent. The next line supplies the reference for the rest of the paragraph.
+    # A later departure of at least indent.min visual columns suggests a break.
     if (petals[["P_INDENT_CHANGE"]]) {
       body <- NA_integer_
       for (i in seq_along(following)) {
+        # A known split resets the reference. Otherwise use this line to establish the body indent if needed.
+        # Compare later lines only at undecided boundaries, so an earlier rule to keep two lines together wins.
         if (rule[i] %in% c("P_BLANK", "P_PREFIX", "P_INDENT", "P_HANGING", flowed.rules)) {
           body <- NA_integer_
         } else if (is.na(body)) {
@@ -109,6 +118,8 @@
   split.before <- rule %in% split.rules
   for (i in which(nzchar(rule))) {
     line <- following[i]
+    # Match the first character outside horizontal or vertical whitespace. This is a source character
+    # column, whereas the indentation test measures visual columns and expands tabs.
     column <- regexpr("[^\\h\\v]", physical[line], perl = TRUE)[1L]
     # A user override can turn a split into a keep or the reverse. Settle the choice before numbering the
     # paragraph, so that a split is recorded against the new paragraph and a keep against the continuing one.
@@ -127,8 +138,8 @@
       record(line, column, "paragraph", rule[i], "split", "keep", FALSE, evidence, substr(normalised[line], 1L, 70L),
              paragraph.number = paragraph.number)
     } else {
-      # Use the first content column for the audit, even when tabs occupy several visual columns. Indentation
-      # evidence exists only when it was measured; a prefix decision states which lines carried the prefix.
+      # Include the indentation measurements when available. Prefix changes can also create a paragraph
+      # without any indentation rules enabled, in which case the prefix status supplies the evidence.
       evidence <- if (inspect) {
         paste0("indent=", indent[i + 1L], "; baseline=", baseline, "; threshold=", indent.min,
                "; capital=", capital[i], "; previous-terminal=", terminal[i],

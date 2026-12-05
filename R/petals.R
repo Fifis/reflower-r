@@ -135,6 +135,7 @@
   rules$audit <- rules$rule
   child <- nzchar(rules$requires)
   rules$audit[child] <- rules$requires[child]
+  # Evidence petals contribute to another rule's row. Review markers are rendered after decisions are recorded.
   rules$audit[rules$rule %in% c("M_REVIEW_MARKERS", "S_CHKTEX_12", "S_CHKTEX_13", "S_ORTHOGRAPHIC",
                                 "H_EXACT_ENTRY", "H_DIALECTS")] <- ""
   rules$required <- rules$rule == "S_PARAGRAPH_END"

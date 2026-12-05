@@ -27,16 +27,18 @@ readAlto <- function(x) {
   if (!is.character(x) || length(x) != 1L || is.na(x)) stop("x must be a single path, URL or XML string.")
   doc <- xml2::read_xml(x)
 
-  # ALTO versions use different namespaces, so match elements by their local names.
+  # ALTO versions use different XML namespace names. In XPath, local-name() matches the tag part alone,
+  # and //* searches the document for matching blocks regardless of the path from the root.
   blocks <- xml2::xml_find_all(doc, "//*[local-name()='TextBlock']")
   lines <- character()
   hyphen.lines <- integer()
   hyphen.words <- character()
   for (b in seq_along(blocks)) {
+    # A blank line marks each block break. Keep the blocks and lines in the order supplied by the XML.
     if (b > 1L) lines <- c(lines, "")
     for (line in xml2::xml_find_all(blocks[[b]], ".//*[local-name()='TextLine']")) {
-      # Words are String elements in reading order. An HYP element supplies the printed hyphen, and the logical
-      # not sign that some OCR engines use for it is written as an ordinary hyphen.
+      # The XPath ./* selects direct children of the line. Join String contents with single spaces to represent
+      # ALTO's SP elements. Append the last HYP as the printed hyphen, treating an OCR not sign as a hyphen.
       items <- xml2::xml_find_all(line, "./*[local-name()='String' or local-name()='HYP']")
       kinds <- xml2::xml_name(items)
       content <- xml2::xml_attr(items, "CONTENT")
@@ -45,7 +47,8 @@ readAlto <- function(x) {
       if (length(hyp)) text <- paste0(text, gsub("\u00ac", "-", hyp[length(hyp)], fixed = TRUE))
       lines <- c(lines, text)
 
-      # Record the complete word when the last String of the line is the first part of a hyphenated word.
+      # HypPart1 on the final word identifies a wrap. Save its complete spelling alongside the output line
+      # number, including any blank block separators, so reflow can compare it against the two adjacent fragments.
       words <- which(kinds == "String")
       if (length(words)) {
         last <- words[length(words)]

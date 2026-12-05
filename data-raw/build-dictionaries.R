@@ -24,10 +24,12 @@ tryCatch({
       stop("Dictionary download failed: ", file.name)
     }
     header <- readLines(destination, n = 5L, warn = FALSE, encoding = "UTF-8")
+    # A server may send an HTML page even when the download succeeds. Reject ordinary HTML headers.
     if (any(grepl("<!DOCTYPE|<html", header, ignore.case = TRUE))) {
       stop("Received HTML instead of a dictionary resource: ", file.name)
     }
-    # A spelling dictionary starts with its word count; a hyphenation file starts with its encoding instead.
+    # A spelling dictionary starts with its word count. ^[0-9]+$ requires a whole line of digits.
+    # A hyphenation file starts with its encoding, so it skips the word-count check.
     if (endsWith(file.name, ".dic") && !startsWith(file.name, "hyph_") &&
         (!length(header) || !grepl("^[0-9]+$", header[1L]))) {
       stop("Invalid dictionary word-count header: ", file.name)

@@ -54,7 +54,8 @@ wrapProfile <- function(x) {
   modal <- utils::head(modal[order(-modal$count, -modal$width), , drop = FALSE], 5L)
   rownames(modal) <- NULL
 
-  # A hyphen, Unicode hyphen, non-breaking hyphen or soft hyphen at the end of a line may mark a wrapped word.
+  # The character class matches four hyphen glyphs: ASCII hyphen, Unicode hyphen (U+2010), non-breaking hyphen
+  # (U+2011) and soft hyphen (U+00AD). The $ anchor checks the line ending after trailing whitespace is removed.
   hyphen.lines <- nonblank[grepl("[-\u2010\u2011\u00ad]$", trimmed[nonblank], perl = TRUE)]
 
   list(lines = length(lines), nonblank = length(nonblank), paragraphs = length(ends), paragraph.end.lines = ends,

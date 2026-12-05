@@ -50,16 +50,16 @@
   punct.wrap <- punct.wrap & !list.lines
   unmarked.wrap <- unmarked.wrap & !list.lines
 
-  # ALTO metadata names the complete word for some line endings. Look it up for each wrap by physical line.
+  # Match the original physical line on the left of each wrap to ALTO's line numbers. The paragraph's
+  # local indices can differ from those numbers. With no matching row, match() supplies NA.
   alto.words <- if (petals[["H_ALTO"]] && !is.null(alto) && length(left.lines)) {
     alto$subs.content[match(utils::head(ids, -1L), alto$line)]
   } else {
     rep.int(NA_character_, length(left.lines))
   }
 
-  # In format=flowed text, every wrap inside a paragraph is a soft break made by the sender at a space. Join it as
-  # it stands, without hyphen, punctuation or word repairs, list splits or layout hints. With DelSp=yes, the trailing
-  # space was added only for the break, so the lines join without a space.
+  # For format=flowed paragraphs, use the sender's soft breaks to join the normalised lines. Clear each
+  # previously computed repair or layout hint so these joins cannot be mistaken for OCR or printing breaks.
   soft <- !is.null(flowed) && petals[["J_FLOWED"]]
   if (soft) {
     hyphen.wrap[] <- FALSE
@@ -69,6 +69,7 @@
     layout.hints[] <- ""
     alto.words[] <- NA_character_
   }
+  # With DelSp=yes, the final space was a wrap marker. Use the per-wrap path to join without adding it back.
   delsp.wrap <- soft && isTRUE(flowed$delsp) && length(left.lines) > 0L
 
   if (!list.lines && !delsp.wrap &&
@@ -91,12 +92,14 @@
       right <- lines[j]
       layout.hint <- layout.hints[wrap]
 
-      # Decide what to do at the wrap. Use the reconstructed left side so earlier repairs can contribute
-      # to the fragment we inspect here. Handle visible hyphens and dashes before punctuation and OCR repairs.
+      # Use the reconstructed left side so earlier repairs contribute to the current fragment.
+      # Try the ALTO spelling first. If it does not fit the two fragments, try the visible-wrap rules
+      # before punctuation and unmarked word repairs.
       decision <- if (!is.na(alto.words[wrap])) .altoDecision(p, right, alto.words[wrap])
       if (!is.null(decision)) {
-        # Authoritative OCR metadata settles the wrap before any spelling evidence is consulted.
+        # ALTO has settled how to fuse the fragments and whether to keep the printed hyphen.
       } else if (delsp.wrap) {
+        # A retain choice here means the source fragments touch, with no inserted separator.
         decision <- list(kind = "join", rule = "J_FLOWED", choice = "retain", alternative = "space", ambiguous = FALSE,
                          evidence = "format=flowed soft break; DelSp=yes")
       } else if (hyphen.wrap[wrap]) {
