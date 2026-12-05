@@ -4,7 +4,7 @@
 with one empty line between paragraphs. It records ambiguous decisions in an
 audit table, so the user can review hyphen repairs and sentence boundaries and re-run
 with explicit corrections. Set `mark = TRUE` to place searchable text markers
-(`!TODO!` by default) at ambiguous boundaries for manual review.
+(`!CHECK!` by default) at ambiguous boundaries for manual review.
 
 
 ## Installation

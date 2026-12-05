@@ -20,7 +20,7 @@ vignette: >
 ---
 
 **Package version:** `r utils::packageVersion("reflower")`.
-**Source:** [Fifis/fmlogit](https://github.com/Fifis/reflower).
+**Source:** [Fifis/reflower](https://github.com/Fifis/reflower).
 **Maintainer:** [Andreï V. Kostyrka](mailto:andrei.kostyrka@gmail.com).
 
 ```{r setup, include=FALSE}

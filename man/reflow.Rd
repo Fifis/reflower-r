@@ -21,7 +21,10 @@ reflow(
   group.quotes = FALSE,
   aggressive = TRUE,
   include = character(),
-  exclude = character()
+  exclude = character(),
+  dictionary = NULL,
+  overrides = NULL,
+  details = TRUE
 )
 }
 \arguments{
@@ -69,9 +72,25 @@ Including a refinement also enables its prerequisite. See \code{\link[=allRules]
 
 \item{exclude}{Character vector of petal or pass names to disable. Exclusion takes priority over
 inclusion and also disables dependent petals. The required \code{S_PARAGRAPH_END} petal closes each paragraph.}
+
+\item{dictionary}{\code{NULL} to use the bundled Hunspell dictionary for \code{lang}, or a vectorised function that
+returns \code{TRUE}, \code{FALSE} or \code{NA} (unknown) for every word it is given, such as \code{\link[=dictionary]{dictionary()}} or \code{\link[=wordlist]{wordlist()}}.
+Without \code{hunspell} and without a custom recogniser, visible wrap hyphens receive unknown verdicts with a
+warning, and unmarked word splits keep their space.}
+
+\item{overrides}{Named character vector of choices that replace the rules' own choices. Names are audit IDs
+from an earlier run on the same input, as in \code{c("2:6:sentence" = "keep")}. Sentence, paragraph and layout
+decisions accept \code{split} or \code{keep}; hyphens accept \code{drop}, \code{retain} or \code{space}; joins accept \code{retain} or
+\code{space}. A blank-line separator and a paragraph ending accept only \code{split}, and an orphan hyphen only \code{keep}.
+Unknown or obsolete IDs are an error. Overridden rows carry the rule \code{OVERRIDE}, with the original rule and
+choice at the start of their evidence. A changed paragraph or join can remove later candidates, so inspect a
+fresh audit before reusing further overrides.}
+
+\item{details}{Return the full list described below? \code{FALSE} returns only the output lines, with the audit
+attached as the attribute \code{"audit"}. Use \code{\link[=audit]{audit()}} to extract the audit from either form.}
 }
 \value{
-A list with three components:
+With \code{details = TRUE}, a list with five components:
 \describe{
 \item{\code{text}}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
@@ -82,7 +101,12 @@ Hyphen alternatives may contain several choices separated by \code{|}. Context i
 counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
 \code{paragraph.mode}, \code{indent.baseline} and \code{paragraph.end.lines} describe the chosen paragraph grouping.
 Counts include all recorded decisions even when \code{audit = "ambiguous"}.}
+\item{\code{paragraphs}}{Character vector with one reconstructed paragraph per element, after joining and word
+repair but before sentence segmentation and marker insertion.}
+\item{\code{input}}{Character vector of physical input lines after embedded line breaks have been expanded.
+Audit line numbers refer to its elements.}
 }
+With \code{details = FALSE}, the character vector \code{text} with the audit table as its \code{"audit"} attribute.
 }
 \description{
 Join physical lines within each paragraph, then infer sentence boundaries
@@ -135,4 +159,10 @@ result$audit
 result$summary
 indented <- c("    A paragraph starts here", "and continues here.", "    This starts another paragraph.")
 writeLines(reflow(indented, paragraphs = "indent")$text)
+
+# Keep the passage after "T." together by overriding the sentence decision found in a first run.
+x <- c("I met Prof. John C.", "Nash. He was driving a Ford model T.", "That was unexpected.")
+first <- reflow(x)
+id <- first$audit$id[first$audit$rule == "S_INITIAL" & grepl("next=That", first$audit$evidence)]
+writeLines(reflow(x, overrides = setNames("keep", id), details = FALSE))
 }
