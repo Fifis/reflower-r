@@ -31,23 +31,120 @@
   }
 }
 
-# One recogniser serves both kinds of word repair across all paragraphs in a call.
-.newReflowDictionary <- function(lang, repair.unmarked) {
-  dictionary <- NULL
+# One recogniser serves both kinds of word repair across all paragraphs in a call. A user-supplied recogniser
+# replaces the bundled Hunspell pair for the whole call.
+.newReflowDictionary <- function(lang, repair.unmarked, custom = NULL) {
+  dictionary <- if (!is.null(custom)) .customDictionary(custom)
+  attempted <- !is.null(custom)
+  warned <- FALSE
   check.unmarked <- repair.unmarked
   lookup <- function(words, optional = FALSE) {
     if (optional && !check.unmarked) return(NULL)
-    # Visible wraps require the dictionary when they need a lexical decision. For an unmarked OCR split,
-    # a missing dictionary simply leaves the space between the physical lines.
+    # Load the bundled dictionary on the first lexical query, and try only once per call.
+    if (!attempted) {
+      attempted <<- TRUE
+      dictionary <<- .loadDictionary(lang, optional = TRUE)
+    }
     if (is.null(dictionary)) {
-      dictionary <<- if (optional) .loadDictionary(lang, optional = TRUE) else .loadDictionary(lang)
-      # If the optional check cannot load a dictionary, skip further unmarked checks in this call.
-      if (optional && is.null(dictionary)) {
+      # For an unmarked OCR split, a missing dictionary simply leaves the space between the physical lines.
+      if (optional) {
         check.unmarked <<- FALSE
         return(NULL)
       }
+      # A visible wrap still needs a decision. Report unknown verdicts (NA) rather than rejections, so that
+      # the hyphen rules fall back to attestation, case and the inconclusive-evidence petals.
+      if (!warned) {
+        warned <<- TRUE
+        warning("No dictionary is available (install 'hunspell' or supply `dictionary`); ",
+                "lexical verdicts are unknown (NA).", call. = FALSE)
+      }
+      return(rep(NA, length(words)))
     }
     dictionary(words)
   }
   list(lookup = lookup, loaded = function() !is.null(dictionary), can.repair.unmarked = function() check.unmarked)
+}
+
+# Wrap a user recogniser with a per-call cache and check that it returns one TRUE, FALSE or NA per word.
+.customDictionary <- function(recogniser) {
+  cache <- new.env(parent = emptyenv())
+  function(words) {
+    words <- as.character(words)
+    # Ask the recogniser only about spellings that this call has not seen before.
+    new.words <- unique(words[!vapply(words, exists, logical(1), envir = cache, inherits = FALSE)])
+    if (length(new.words)) {
+      verdicts <- recogniser(new.words)
+      if (!is.logical(verdicts) || length(verdicts) != length(new.words)) {
+        stop("dictionary must return TRUE, FALSE or NA for every queried word.", call. = FALSE)
+      }
+      for (i in seq_along(new.words)) assign(new.words[i], verdicts[i], envir = cache)
+    }
+    vapply(words, get, logical(1), envir = cache, inherits = FALSE, USE.NAMES = FALSE)
+  }
+}
+
+#' Build a Hunspell word recogniser
+#'
+#' Combine one or more bundled Hunspell dictionaries with optional extra words. A word is recognised when any of
+#' the dictionaries accepts its original or lowercase spelling, or when it appears among `extra`. Pass the result
+#' to the `dictionary` argument of [reflow()].
+#'
+#' @param lang Dictionary languages. `UK`, `GB` and `EN` select British English; `USA` selects American English.
+#'   Several values combine the dictionaries.
+#' @param extra Character vector of additional words to accept, such as names or technical terms.
+#' @return A vectorised function that takes a character vector and returns a logical vector of the same length.
+#' @examples
+#' if (requireNamespace("hunspell", quietly = TRUE)) {
+#'   lexicon <- dictionary(c("UK", "USA"), extra = "spectrofluorometric")
+#'   lexicon(c("internationalisation", "internationalization", "spectrofluorometric", "flowerish"))
+#' }
+#' @export
+dictionary <- function(lang = "UK", extra = character()) {
+  if (!is.character(lang) || !length(lang) || anyNA(lang) || !all(lang %in% c("UK", "GB", "USA", "EN"))) {
+    stop("lang must contain UK, GB, USA or EN.")
+  }
+  if (!is.character(extra) || anyNA(extra)) stop("extra must be a character vector without NA.")
+  if (!requireNamespace("hunspell", quietly = TRUE)) stop("Package 'hunspell' is required to build a dictionary.")
+
+  # Map the language names to the bundled file pairs and load each pair once. Each loader keeps its own cache.
+  codes <- unique(ifelse(lang == "USA", "en_US", "en_GB"))
+  recognisers <- lapply(codes, .loadDictionary)
+
+  # Extra words are compared in their original and lowercase forms, as the Hunspell checks are.
+  extra.words <- unique(c(extra, tolower(extra)))
+  function(words) {
+    words <- as.character(words)
+    known <- words %in% extra.words | tolower(words) %in% extra.words
+    for (recognise in recognisers) known <- known | recognise(words)
+    known
+  }
+}
+
+#' Build a word recogniser from a fixed word list
+#'
+#' A deterministic recogniser for tests, examples and specialised vocabularies. It needs no optional packages.
+#'
+#' @param words Character vector of accepted words.
+#' @param ignore.case Compare words without regard to case?
+#' @param unknown Verdict for a word that is not in the list: `FALSE` (rejected) or `NA` (unknown).
+#' @return A vectorised function that takes a character vector and returns a logical vector of the same length.
+#' @examples
+#' lexicon <- wordlist(c("international", "isation", "settle"))
+#' lexicon(c("International", "nation"))
+#' reflow(c("They will set", "tle disputes."), dictionary = wordlist("settle"))$text
+#' @export
+wordlist <- function(words, ignore.case = TRUE, unknown = FALSE) {
+  if (!is.character(words) || anyNA(words)) stop("words must be a character vector without NA.")
+  if (!is.logical(ignore.case) || length(ignore.case) != 1L || is.na(ignore.case)) {
+    stop("ignore.case must be TRUE or FALSE.")
+  }
+  if (!identical(unknown, FALSE) && !identical(unknown, NA)) stop("unknown must be FALSE or NA.")
+  # Normalise the list once; the recogniser normalises each query the same way.
+  key <- if (ignore.case) tolower else identity
+  accepted <- unique(key(words))
+  function(x) {
+    known <- key(as.character(x)) %in% accepted
+    known[!known] <- unknown
+    known
+  }
 }

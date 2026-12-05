@@ -15,7 +15,7 @@
 
 # Choose paragraph boundaries before repairing words. Group the original line numbers for the audit.
 .reflowParagraphs <- function(physical, normalised, indent.min, indent.base, indent.capital, tab.width, record,
-                              petals) {
+                              petals, resolve = function(line, column, kind, rule, choice) choice) {
   ids <- which(nzchar(normalised))
   # Measure indentation only when an indentation or page-gap petal needs it.
   inspect <- any(petals[c("P_INDENT", "P_INDENT_CASE", "P_PAGE_GAP")])
@@ -51,14 +51,18 @@
   }
 
   split.before <- rule %in% c("P_BLANK", "P_INDENT")
-  group <- cumsum(c(TRUE, split.before))
   for (i in which(nzchar(rule))) {
     line <- following[i]
     column <- regexpr("[^\\h\\v]", physical[line], perl = TRUE)[1L]
+    # A user override can turn a split into a keep or the reverse. Settle the choice before numbering the
+    # paragraph, so that a split is recorded against the new paragraph and a keep against the continuing one.
+    choice <- resolve(line, column, "paragraph", rule[i], if (split.before[i]) "split" else "keep")
+    split.before[i] <- choice == "split"
+    paragraph.number <- 1L + sum(split.before[seq_len(i)])
     if (rule[i] == "P_BLANK") {
       record(line, column, "paragraph", rule[i], "split", "", FALSE,
              "Blank-line separator; paragraph boundary is mandatory.", substr(normalised[line], 1L, 70L),
-             paragraph.number = group[i + 1L])
+             paragraph.number = paragraph.number)
     } else {
       # Use the first content column for the audit, even when tabs occupy several visual columns.
       evidence <- paste0("indent=", indent[i + 1L], "; baseline=", baseline, "; threshold=", indent.min,
@@ -67,11 +71,14 @@
       left <- normalised[previous[i]]
       context <- paste0(substr(left, max(1L, nchar(left) - 64L), nchar(left)), " \u23ce ",
                         substr(normalised[line], 1L, 65L))
-      choice <- if (split.before[i]) "split" else "keep"
-      record(line, column, "paragraph", rule[i], choice, if (split.before[i]) "keep" else "split", TRUE,
-             evidence, context, paragraph.number = group[i + 1L])
+      # Record the rule's own choice. The audit applies the same override again and notes it in the evidence.
+      own <- if (rule[i] == "P_INDENT") "split" else "keep"
+      record(line, column, "paragraph", rule[i], own, if (own == "split") "keep" else "split", TRUE,
+             evidence, context, paragraph.number = paragraph.number)
     }
   }
+  # Group the lines only after every paragraph decision, including overrides, has been settled.
+  group <- cumsum(c(TRUE, split.before))
   # Review labels go at the end of the earlier line, even when the candidate was kept together.
   review.lines <- previous[nzchar(rule) & rule != "P_BLANK"]
   list(groups = unname(split(ids, group)), baseline = baseline, review.lines = review.lines)

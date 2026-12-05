@@ -210,7 +210,6 @@
       decision <- .sentenceDecision(candidate, abbreviations, candidates$quote.inside[i],
                                     candidates$bracket.inside[i], petals)
       if (is.null(decision)) next
-      splits[i] <- decision$split
       reviews[i] <- decision$review
       evidence <- paste(c(paste0("prev=", candidate$word), paste0("next=", candidate$next.word),
                           paste0("punct=", candidate$punct), paste0("starter=", candidate$starter),
@@ -220,8 +219,9 @@
       context <- substr(text, max(1L, pos - 70L), min(size, end + 70L))
       choice <- if (decision$split) "split" else "keep"
       alternative <- if (decision$split) "keep" else "split"
-      record(map.line[pos], map.column[pos], "sentence", decision$rule, choice, alternative, decision$ambiguous,
-             evidence, context)
+      # Split where the audit says so: the rule's choice, or the user's override of it.
+      splits[i] <- record(map.line[pos], map.column[pos], "sentence", decision$rule, choice, alternative,
+                          decision$ambiguous, evidence, context) == "split"
     }
     terminal <- length(ends) > 0L && utils::tail(ends, 1L) == size
     end.pos <- if (terminal) utils::tail(positions, 1L) else size

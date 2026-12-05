@@ -76,8 +76,9 @@
       # text, drop the corresponding last entry from both coordinate maps before appending the next line.
       join <- " "
       if (!is.null(decision)) {
-        record(source.line, source.column, decision$kind, decision$rule, decision$choice,
-               decision$alternative, decision$ambiguous, decision$evidence, context)
+        # The audit returns the choice to apply, which differs from the rule's choice only under an override.
+        decision$choice <- record(source.line, source.column, decision$kind, decision$rule, decision$choice,
+                                  decision$alternative, decision$ambiguous, decision$evidence, context)
         if (decision$choice == "drop") {
           p <- substr(p, 1L, nchar(p) - 1L)
           map.line <- utils::head(map.line, -1L)
@@ -91,8 +92,9 @@
       if (nzchar(join) && nzchar(layout.hint)) {
         force <- petals[["J_JOHNFLUX_SPLIT"]]
         if (force) layout.hint <- paste0(layout.hint, "; petal=J_JOHNFLUX_SPLIT")
-        record(source.line, source.column, "layout", "J_JOHNFLUX", if (force) "split" else "keep",
-               if (force) "keep" else "split", TRUE, layout.hint, context)
+        # An override can force or suppress the output line break, so apply the choice the audit returns.
+        force <- record(source.line, source.column, "layout", "J_JOHNFLUX", if (force) "split" else "keep",
+                        if (force) "keep" else "split", TRUE, layout.hint, context) == "split"
         if (force) layout.ends <- c(layout.ends, nchar(p))
         review.positions <- c(review.positions, nchar(p))
       }

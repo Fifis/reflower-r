@@ -2,5 +2,9 @@
 
 export(abbrevs)
 export(allRules)
+export(audit)
+export(dictionary)
+export(hardWrap)
 export(learnAbbreviations)
 export(reflow)
+export(wordlist)

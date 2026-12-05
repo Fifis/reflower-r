@@ -32,6 +32,19 @@
 #'   Including a refinement also enables its prerequisite. See [allRules()] for the catalogue.
 #' @param exclude Character vector of petal or pass names to disable. Exclusion takes priority over
 #'   inclusion and also disables dependent petals. The required `S_PARAGRAPH_END` petal closes each paragraph.
+#' @param dictionary `NULL` to use the bundled Hunspell dictionary for `lang`, or a vectorised function that
+#'   returns `TRUE`, `FALSE` or `NA` (unknown) for every word it is given, such as [dictionary()] or [wordlist()].
+#'   Without `hunspell` and without a custom recogniser, visible wrap hyphens receive unknown verdicts with a
+#'   warning, and unmarked word splits keep their space.
+#' @param overrides Named character vector of choices that replace the rules' own choices. Names are audit IDs
+#'   from an earlier run on the same input, as in `c("2:6:sentence" = "keep")`. Sentence, paragraph and layout
+#'   decisions accept `split` or `keep`; hyphens accept `drop`, `retain` or `space`; joins accept `retain` or
+#'   `space`. A blank-line separator and a paragraph ending accept only `split`, and an orphan hyphen only `keep`.
+#'   Unknown or obsolete IDs are an error. Overridden rows carry the rule `OVERRIDE`, with the original rule and
+#'   choice at the start of their evidence. A changed paragraph or join can remove later candidates, so inspect a
+#'   fresh audit before reusing further overrides.
+#' @param details Return the full list described below? `FALSE` returns only the output lines, with the audit
+#'   attached as the attribute `"audit"`. Use [audit()] to extract the audit from either form.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
 #'   joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
 #'   requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
@@ -69,7 +82,7 @@
 #'   A forced paragraph ending without terminal punctuation points to its last character.
 #'   Audit IDs have the form `line:column:kind` and refer to the unchanged input.
 #'
-#' @return A list with three components:
+#' @return With `details = TRUE`, a list with five components:
 #'   \describe{
 #'     \item{`text`}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 #'       Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
@@ -80,7 +93,12 @@
 #'       counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
 #'       `paragraph.mode`, `indent.baseline` and `paragraph.end.lines` describe the chosen paragraph grouping.
 #'       Counts include all recorded decisions even when `audit = "ambiguous"`.}
+#'     \item{`paragraphs`}{Character vector with one reconstructed paragraph per element, after joining and word
+#'       repair but before sentence segmentation and marker insertion.}
+#'     \item{`input`}{Character vector of physical input lines after embedded line breaks have been expanded.
+#'       Audit line numbers refer to its elements.}
 #'   }
+#'   With `details = FALSE`, the character vector `text` with the audit table as its `"audit"` attribute.
 #' @export
 #' @examples
 #' data(prose)
@@ -90,12 +108,19 @@
 #' result$summary
 #' indented <- c("    A paragraph starts here", "and continues here.", "    This starts another paragraph.")
 #' writeLines(reflow(indented, paragraphs = "indent")$text)
+#'
+#' # Keep the passage after "T." together by overriding the sentence decision found in a first run.
+#' x <- c("I met Prof. John C.", "Nash. He was driving a Ford model T.", "That was unexpected.")
+#' first <- reflow(x)
+#' id <- first$audit$id[first$audit$rule == "S_INITIAL" & grepl("next=That", first$audit$evidence)]
+#' writeLines(reflow(x, overrides = setNames("keep", id), details = FALSE))
 reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN"),
                    mark = FALSE, marker = "!CHECK!", audit = c("all", "ambiguous"),
                    paragraphs = c("blank", "indent", "both"), indent.min = 2L, indent.base = NULL,
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
                    repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
-                   aggressive = TRUE, include = character(), exclude = character()) {
+                   aggressive = TRUE, include = character(), exclude = character(),
+                   dictionary = NULL, overrides = NULL, details = TRUE) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -127,6 +152,13 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   if (!is.logical(aggressive) || length(aggressive) != 1L || is.na(aggressive)) {
     stop("aggressive must be TRUE or FALSE.")
   }
+  if (!is.logical(details) || length(details) != 1L || is.na(details)) stop("details must be TRUE or FALSE.")
+  # A custom recogniser replaces the bundled dictionary. Its verdicts are checked when it is first queried.
+  if (!is.null(dictionary) && !is.function(dictionary)) {
+    stop("dictionary must be NULL or a function returning TRUE, FALSE or NA for each word.")
+  }
+  # Check the names and choices of the overrides now; IDs that match no decision are reported after the run.
+  overrides <- .checkOverrides(overrides)
   if (!is.numeric(indent.min) || length(indent.min) != 1L || !is.finite(indent.min) || indent.min < 1) {
     stop("indent.min must be a number of at least one visual column.")
   }
@@ -143,8 +175,10 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   petals <- .activePetals(aggressive, paragraphs, repair.unmarked, layout, group.quotes, mark, include, exclude)
   mark.reviews <- petals[["M_REVIEW_MARKERS"]]
   # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
-  dictionary <- .newReflowDictionary(lang, petals[["J_UNMARKED_WORD"]])
-  decisions <- .newReflowAudit()
+  custom.dictionary <- !is.null(dictionary)
+  dictionary <- .newReflowDictionary(lang, petals[["J_UNMARKED_WORD"]], dictionary)
+  # The audit also applies the user's overrides: each recorded decision returns the choice to carry out.
+  decisions <- .newReflowAudit(overrides)
 
   # 2. Choose paragraphs from the physical input before repairing any words.
   # Convert Windows CRLF and bare CR to newlines, then expand embedded line breaks into physical lines.
@@ -155,7 +189,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # horizontal or vertical whitespace. Collapse each run to a single space, then trim the line ends.
   normalised <- trimws(gsub("[\\h\\v]+", " ", physical, perl = TRUE))
   grouping <- .reflowParagraphs(physical, normalised, indent.min, indent.base, indent.capital, tab.width,
-                                decisions$record, petals)
+                                decisions$record, petals, decisions$resolve)
   groups <- grouping$groups
 
   # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
@@ -164,6 +198,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Paragraph review labels belong after the earlier physical line. Its output position is known after joining.
   review.lines <- if (mark.reviews && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
   output <- vector("list", length(groups))
+  # Keep each reconstructed paragraph, before segmentation and markers, for the detailed result.
+  paragraph.texts <- character(length(groups))
   sentences.count <- 0L
   # Join and sentence rules report decisions within the paragraph currently being processed.
   record <- function(...) decisions$record(..., paragraph.number = paragraph)
@@ -175,6 +211,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     # character back to its physical line and column, including punctuation moved by a repair.
     joined <- .reflowJoins(physical[ids], normalised[ids], ids, tab.width, dictionary$lookup, record,
                            dictionary$can.repair.unmarked, count.intact, petals)
+    paragraph.texts[paragraph] <- joined$text
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
     boundaries <- .reflowSentences(joined$text, joined$map.line, joined$map.column, joined$layout.ends,
@@ -197,12 +234,15 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   log <- decisions$collect()
   summary <- list(paragraphs = length(groups), sentences = sentences.count, decisions = nrow(log),
                   ambiguous = sum(log$ambiguous), by_kind = table(log$kind), by_rule = table(log$rule),
-                  dictionary_language = lang, dictionary_loaded = dictionary$loaded(),
+                  dictionary_language = if (custom.dictionary) "custom" else lang,
+                  dictionary_loaded = dictionary$loaded(),
                   paragraph.mode = paragraphs, indent.baseline = grouping$baseline,
                   paragraph.end.lines = vapply(groups, function(ids) utils::tail(ids, 1L), integer(1)))
   if (audit == "ambiguous") log <- log[log$ambiguous, , drop = FALSE]
   rownames(log) <- NULL
 
   text <- if (length(output)) unlist(output, use.names = FALSE) else character()
-  list(text = text, audit = log, summary = summary)
+  # The plain form carries its audit as an attribute, so that audit() and overrides still have the IDs.
+  if (!details) return(structure(text, audit = log))
+  list(text = text, audit = log, summary = summary, paragraphs = paragraph.texts, input = physical)
 }

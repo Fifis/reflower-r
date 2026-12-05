@@ -24,7 +24,7 @@ test_that("reflow returns text, audit and summary with the expected sentence seg
   r <- reflow(auditText(), abbreviations = auditAbbrevs())
 
   # Check the public return contract and sentence output.
-  expect_named(r, c("text", "audit", "summary"))
+  expect_named(r, c("text", "audit", "summary", "paragraphs", "input"))
   expect_identical(r$text, c("I met Prof. John C. Nash.", "He was driving a Ford model T.", "That was unexpected."))
 
   # Summary counts include ambiguous sentence boundaries and the two physical layout hints.
@@ -211,7 +211,7 @@ test_that("empty and whitespace-only inputs return an empty audit and zero count
   for (x in list(character(), "", c(" ", "\t", ""))) {
     r <- reflow(x, abbreviations = auditAbbrevs())
 
-    expect_named(r, c("text", "audit", "summary"))
+    expect_named(r, c("text", "audit", "summary", "paragraphs", "input"))
     expect_identical(r$text, character())
     expect_s3_class(r$audit, "data.frame")
     expect_equal(nrow(r$audit), 0L)

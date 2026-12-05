@@ -1,5 +1,9 @@
 # reflower 0.dev
 
+* Add `overrides` to `reflow()`: a named vector of choices keyed by audit ID replaces the rules' own decisions on a rerun of the original input. Overridden rows carry the rule `OVERRIDE`; unknown or obsolete IDs are an error.
+* Add `details = TRUE` to `reflow()`. The detailed list now also holds the reconstructed `paragraphs` and the physical `input`; `details = FALSE` returns the output lines with the audit as an attribute. The new `audit()` extracts the audit from either form.
+* Add a pluggable lexicon: `reflow(dictionary = )` accepts any recogniser returning `TRUE`, `FALSE` or `NA`; `dictionary()` combines bundled Hunspell dictionaries with extra words, and `wordlist()` builds a fixed list. Without a dictionary, visible wrap hyphens now get unknown (`NA`) verdicts with a warning instead of an error.
+* Add `hardWrap()`, which hard-wraps gold text (ragged or justified, with optional hyphenation, indents and page markers) and records where paragraphs start and words were broken, for evaluating `reflow()`.
 * Add `mark = FALSE` and `marker = "!TODO!"` to `reflower()` for optional inline labels at ambiguous sentence, paragraph, layout, and word boundaries. Markers are to be inserted after analysis, preserving source audit positions.
 * Test that variable-width inputs that do not need treatment are not over-treated when it is unnecessary. If there is terminating punctuation `[.!?]` at the end of a line, check (1) internal terminating punctuation and (2) following sentence: maybe it is the `A. U. Thor` or `Prof. Smith` case.
 
