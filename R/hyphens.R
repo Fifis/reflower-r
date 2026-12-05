@@ -8,7 +8,9 @@
 .hyphen.attestation.petals <- c("H_ATTESTED_JOIN", "H_ATTESTED_HYPHEN", "H_BOTH_ATTESTED")
 
 # Decide what to do with a visible wrap hyphen. The join stage applies the choice and records its position.
-.reflowHyphen <- function(left, right, lookup, count.intact, petals) {
+# `support` can supply further evidence: `entry` (is a hyphenated spelling listed in the dictionary?), `dialect`
+# (verdicts of the other English dictionary) and `pattern` (is the break a hyphenation-pattern point?).
+.reflowHyphen <- function(left, right, lookup, count.intact, petals, support = list()) {
   # A numeral on either side of a hyphen or en dash can be part of a range, such as 12–14.
   if (petals[["H_NUMBER_RANGE"]] &&
       grepl("\\p{N}[-\u2010\u2011\u2013]$", left, perl = TRUE) && grepl("^\\p{N}", right, perl = TRUE)) {
@@ -20,6 +22,14 @@
   if (grepl("[\u2013\u2014]$", left, perl = TRUE)) {
     if (!petals[["H_DASH"]]) return(NULL)
     return(list(rule = "H_DASH", choice = "space", ambiguous = TRUE, evidence = "Dash at a physical line ending."))
+  }
+
+  # A hyphen after a letter, followed on the next line by punctuation, belongs to a suspended form such as the
+  # pre- of pre-, peri- and post-war. Keep the hyphen and attach the punctuation without a space.
+  if (petals[["H_BEFORE_PUNCT"]] && grepl("[\\p{L}\\p{M}][-\u2010\u2011]$", left, perl = TRUE) &&
+      grepl("^[,;:.!?)\\]}]", right, perl = TRUE)) {
+    return(list(rule = "H_BEFORE_PUNCT", choice = "retain", ambiguous = TRUE,
+                evidence = "Punctuation follows the wrap hyphen."))
   }
 
   # Require the letter fragments to touch the line boundary on both sides of the wrap hyphen.
@@ -61,6 +71,32 @@
     known <- lookup(candidates)
     if (!is.logical(known) || length(known) != 4L) stop("Invalid dictionary result for wrap hyphen.")
   }
+  extra <- character()
+
+  # Hunspell accepts a hyphenated form whenever both parts are words. Ask whether the dictionary actually lists
+  # the hyphenated spelling; if not, its verdict becomes unknown rather than positive.
+  if (check.words && petals[["H_EXACT_ENTRY"]] && isTRUE(known[2L]) && !is.null(support$entry)) {
+    listed <- support$entry(candidates[2L])
+    extra <- c(extra, paste0("hyphenated-entry=", listed))
+    if (isFALSE(listed)) known[2L] <- NA
+  }
+
+  # Count the evidence of the other English dictionary separately and note when the dialects disagree about the
+  # joined or the hyphenated spelling.
+  if (check.words && petals[["H_DIALECTS"]] && !is.null(support$dialect)) {
+    other <- support$dialect(candidates)
+    if (!is.null(other)) {
+      extra <- c(extra, paste0("other-dialect(", attr(other, "lang"), ")=", paste(other, collapse = "/")))
+      if (any(xor(other[1:2], known[1:2]), na.rm = TRUE)) extra <- c(extra, "dialects-disagree")
+    }
+  }
+
+  # A break at a point allowed by Liang's hyphenation patterns is weak evidence of a discretionary hyphen.
+  pattern <- NA
+  if (petals[["H_PATTERN"]] && !is.null(support$pattern)) {
+    pattern <- support$pattern(left.word, right.word)
+    extra <- c(extra, paste0("pattern-break=", pattern))
+  }
   counts <- if (check.words || any(petals[.hyphen.attestation.petals])) {
     count.intact(c(fused, hyphenated))
   } else {
@@ -69,17 +105,18 @@
 
   # Decline the repair when none of the active rules applies. Preserve the audit label of a parent
   # rule and record the selected refinement alongside its spelling evidence.
-  decision <- .lexicalHyphenDecision(left.word, right.word, known, counts, petals)
+  decision <- .lexicalHyphenDecision(left.word, right.word, known, counts, petals, pattern)
   if (is.null(decision)) return(NULL)
   evidence <- paste0(evidence, "; joined=", fused, "; hyphenated=", hyphenated,
                      "; known(joined/hyphenated/left/right)=", paste(known, collapse = "/"),
                      "; intact counts=", paste(counts, collapse = "/"))
   if (!is.null(decision$petal)) evidence <- paste0(evidence, "; petal=", decision$petal)
+  if (length(extra)) evidence <- paste0(evidence, "; ", paste(extra, collapse = "; "))
   c(decision, list(ambiguous = TRUE, evidence = evidence))
 }
 
 # Apply the lexical rules in order. The first matching rule supplies the audit label and the action.
-.lexicalHyphenDecision <- function(left.word, right.word, known, counts, petals) {
+.lexicalHyphenDecision <- function(left.word, right.word, known, counts, petals, pattern = NA) {
   joined <- isTRUE(known[1L])
   hyphenated <- isTRUE(known[2L])
   both.fragments <- all(known[3:4] %in% TRUE)
@@ -126,6 +163,12 @@
   # Two valid fragments can form a productive compound even when neither complete form is recognised.
   if (petals[["H_COMPOUND"]] && both.fragments) return(list(rule = "H_COMPOUND", choice = "retain"))
 
+  # When the dictionary gives no positive verdict, a break allowed by the hyphenation patterns favours a
+  # discretionary hyphen. Like the suffix rule below, this is weak evidence.
+  if (petals[["H_PATTERN"]] && !joined && !hyphenated && isTRUE(pattern)) {
+    return(list(rule = "H_PATTERN", choice = "drop"))
+  }
+
   # This is deliberately weak evidence. Match the complete right fragment against a list of common suffixes.
   suffix <- paste0("^(ation|isation|ization|tion|sion|ment|ness|able|ible|ically|ology|graphy|ing|edly|ously|",
                    "ity|ism|ist|ive|less|ful|ance|ence|ally|ly)$")
@@ -165,4 +208,107 @@
     result[is.na(result)] <- 0L
     result
   }
+}
+
+# Parse the lines of a Hyphen (LibreOffice) pattern file. The first line names the encoding, keyword lines set the
+# minimum fragment lengths, and every other line is a Liang pattern such as `hen5at`: letters with digits between
+# them. A digit gives the value of the gap before the following letter; an odd maximum value allows a break.
+.parseHyphenation <- function(lines) {
+  lines <- trimws(lines[-1L])
+  setting <- function(name, default) {
+    hit <- grep(paste0("^", name, "\\h+[0-9]+$"), lines, value = TRUE, perl = TRUE)
+    if (length(hit)) as.integer(sub("^\\S+\\h+", "", hit[1L], perl = TRUE)) else default
+  }
+  left.min <- setting("LEFTHYPHENMIN", 2L)
+  right.min <- setting("RIGHTHYPHENMIN", 3L)
+
+  # Drop empty lines, % comments, upper-case keyword lines and non-standard patterns, which contain a slash.
+  keep <- nzchar(lines) & !startsWith(lines, "%") & !grepl("^[A-Z]{3,}", lines) & !grepl("/", lines, fixed = TRUE)
+  lines <- lines[keep]
+  keys <- gsub("[0-9]", "", lines)
+
+  # Convert each pattern into one value per gap: before each letter and after the last one.
+  values <- lapply(strsplit(lines, "", fixed = TRUE), function(chars) {
+    digit <- grepl("[0-9]", chars)
+    gap <- cumsum(!digit) + 1L
+    out <- integer(sum(!digit) + 1L)
+    out[gap[digit]] <- as.integer(chars[digit])
+    out
+  })
+  patterns <- list2env(stats::setNames(values, keys), hash = TRUE)
+  list(patterns = patterns, max.length = max(c(0L, nchar(keys))), left.min = left.min, right.min = right.min)
+}
+
+# Return the positions after which a word may be hyphenated, counted in characters from its start.
+.hyphenationPoints <- function(word, hyphenation) {
+  word <- tolower(word)
+  size <- nchar(word)
+  if (size < 2L) return(integer())
+  # Pad the word with dots, which mark word edges in the patterns, and take the maximum value at each gap.
+  chars <- strsplit(paste0(".", word, "."), "", fixed = TRUE)[[1L]]
+  n <- length(chars)
+  values <- integer(n + 1L)
+  for (i in seq_len(n)) {
+    for (j in i:min(n, i + hyphenation$max.length - 1L)) {
+      found <- hyphenation$patterns[[paste(chars[i:j], collapse = "")]]
+      if (!is.null(found)) {
+        at <- i + seq_along(found) - 1L
+        values[at] <- pmax(values[at], found)
+      }
+    }
+  }
+  # The gap after the k-th letter of the word is the gap before character k + 2 of the padded word.
+  k <- seq_len(size - 1L)
+  k[values[k + 2L] %% 2L == 1L & k >= hyphenation$left.min & size - k >= hyphenation$right.min]
+}
+
+# Patterns are read once per session and language. A missing file gives NULL, so pattern evidence is unknown.
+.hyphenation.cache <- new.env(parent = emptyenv())
+.loadHyphenation <- function(lang) {
+  if (exists(lang, envir = .hyphenation.cache, inherits = FALSE)) return(get(lang, envir = .hyphenation.cache))
+  # When sourcing from the project, find the file under inst. An installed package has it at its root.
+  file <- file.path("inst", "dictionaries", paste0("hyph_", lang, ".dic"))
+  if (!file.exists(file)) file <- system.file("dictionaries", paste0("hyph_", lang, ".dic"), package = "reflower")
+  result <- if (nzchar(file) && file.exists(file)) {
+    .parseHyphenation(readLines(file, encoding = "UTF-8", warn = FALSE))
+  }
+  assign(lang, result, envir = .hyphenation.cache)
+  result
+}
+
+# Build the pattern check for one reflow call. It loads the patterns on first use and answers TRUE or FALSE for a
+# break between two alphabetic fragments, or NA when the patterns are missing or the fragments are not letters.
+.newReflowHyphenation <- function(lang) {
+  hyphenation <- NULL
+  loaded <- FALSE
+  function(left, right) {
+    if (!loaded) {
+      loaded <<- TRUE
+      hyphenation <<- .loadHyphenation(lang)
+    }
+    word <- paste0(left, right)
+    if (is.null(hyphenation) || !grepl("^[\\p{L}\\p{M}]+$", word, perl = TRUE)) return(NA)
+    nchar(left) %in% .hyphenationPoints(word, hyphenation)
+  }
+}
+
+# Settle a wrap with the complete word that ALTO OCR metadata records for a hyphenated word part (SUBS_CONTENT).
+# Compare it with the joined and the hyphenated spellings of the fragments around the wrap, ignoring case.
+.altoDecision <- function(left, right, word) {
+  visible <- grepl("[-\u2010\u2011\u00ad]$", left, perl = TRUE)
+  stem <- sub("[-\u2010\u2011\u00ad]$", "", left, perl = TRUE)
+  # A fragment is a run of letters, marks, digits, apostrophes and hyphens touching the wrap.
+  left.word <- regmatches(stem, regexpr("[\\p{L}\\p{M}\\p{N}'\u2019-]+$", stem, perl = TRUE))
+  right.word <- regmatches(right, regexpr("^[\\p{L}\\p{M}\\p{N}'\u2019-]+", right, perl = TRUE))
+  if (!length(left.word) || !length(right.word)) return(NULL)
+  key <- tolower(word)
+  choice <- if (key == tolower(paste0(left.word, right.word))) {
+    if (visible) "drop" else "retain"
+  } else if (visible && key == tolower(paste0(left.word, "-", right.word))) {
+    "retain"
+  }
+  if (is.null(choice)) return(NULL)
+  list(kind = if (visible) "hyphen" else "join", rule = "H_ALTO", choice = choice,
+       alternative = if (visible) paste(setdiff(c("drop", "retain", "space"), choice), collapse = " | ") else "space",
+       ambiguous = FALSE, evidence = paste0("ALTO SUBS_CONTENT=", word))
 }

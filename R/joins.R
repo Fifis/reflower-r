@@ -2,7 +2,10 @@
 .list.line.words <- 6L
 
 # Reconstruct one non-empty paragraph and keep a source position for each character.
-.reflowJoins <- function(physical, lines, ids, tab.width, lookup, record, can.repair.unmarked, count.intact, petals) {
+# `support` passes extra spelling evidence to the hyphen rules, and `alto` is a data frame of ALTO metadata with the
+# physical `line` of a hyphenated word part and the complete word (`subs.content`).
+.reflowJoins <- function(physical, lines, ids, tab.width, lookup, record, can.repair.unmarked, count.intact, petals,
+                         support = list(), alto = NULL) {
   # The map uses the original lines for columns and the normalised lines for character widths.
   columns <- lapply(physical, .reflowColumns)
   widths <- nchar(lines)
@@ -46,7 +49,14 @@
   punct.wrap <- punct.wrap & !list.lines
   unmarked.wrap <- unmarked.wrap & !list.lines
 
-  if (!list.lines && !any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
+  # ALTO metadata names the complete word for some line endings. Look it up for each wrap by physical line.
+  alto.words <- if (petals[["H_ALTO"]] && !is.null(alto) && length(left.lines)) {
+    alto$subs.content[match(utils::head(ids, -1L), alto$line)]
+  } else {
+    rep.int(NA_character_, length(left.lines))
+  }
+
+  if (!list.lines && !any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints) | !is.na(alto.words))) {
     # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
     p <- paste(lines, collapse = " ")
     map.line <- unlist(lapply(seq_along(lines), function(j) {
@@ -67,9 +77,11 @@
 
       # Decide what to do at the wrap. Use the reconstructed left side so earlier repairs can contribute
       # to the fragment we inspect here. Handle visible hyphens and dashes before punctuation and OCR repairs.
-      decision <- NULL
-      if (hyphen.wrap[wrap]) {
-        decision <- .reflowHyphen(p, right, lookup, count.intact, petals)
+      decision <- if (!is.na(alto.words[wrap])) .altoDecision(p, right, alto.words[wrap])
+      if (!is.null(decision)) {
+        # Authoritative OCR metadata settles the wrap before any spelling evidence is consulted.
+      } else if (hyphen.wrap[wrap]) {
+        decision <- .reflowHyphen(p, right, lookup, count.intact, petals, support)
         if (!is.null(decision)) {
           decision$kind <- "hyphen"
           decision$alternative <- paste(setdiff(c("drop", "retain", "space"), decision$choice), collapse = " | ")

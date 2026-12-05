@@ -12,11 +12,15 @@
       P_PAGE_GAP = "Treat a blank or form-feed gap as page layout within a paragraph."
     )),
     .petalRows("hyphens", c(
+      H_ALTO = "Settle a wrap with the complete word recorded in ALTO OCR metadata (SUBS_CONTENT).",
       H_NUMBER_RANGE = "Keep the hyphen or en dash inside a numeric range.",
       H_DASH = "Leave a space after an en or em dash at a physical wrap.",
+      H_BEFORE_PUNCT = "Keep a wrap hyphen and attach the punctuation that follows, as in pre-, peri- and post-war.",
       H_NONLEXICAL = "Leave a space when a wrap hyphen lacks alphabetic fragments.",
       H_SOFT = "Remove a discretionary soft hyphen before joining the fragments.",
       H_NONBREAKING = "Keep a non-breaking hyphen and join the fragments.",
+      H_EXACT_ENTRY = "Count a hyphenated spelling as known only if the dictionary lists it, not merely its parts.",
+      H_DIALECTS = "Compare the spelling evidence with the other English dictionary and flag disagreement.",
       H_SUSPENDED = "Leave a space in a suspended compound such as first- and second-order.",
       H_ATTESTED_JOIN = "Use the joined spelling attested elsewhere in the input.",
       H_ATTESTED_HYPHEN = "Use the hyphenated spelling attested elsewhere in the input.",
@@ -30,6 +34,7 @@
       H_JOIN_UNKNOWN_HYPHEN = "Keep the hyphen when the joined word is known and the hyphenated spelling is unclear.",
       H_JOIN_UNKNOWN_HYPHEN_DROP = "Use the recognised joined word when hyphenated evidence is unknown.",
       H_COMPOUND = "Keep a potential compound made of two recognised words.",
+      H_PATTERN = "Use a hyphenation-pattern break point as weak evidence for dehyphenation.",
       H_SUFFIX = "Use a familiar suffix as weak evidence for dehyphenation.",
       H_UNKNOWN = "Fuse the physical lines with the hyphen when the spellings are inconclusive.",
       H_ORPHAN = "Flag a paragraph-final hyphen with no continuation."
@@ -103,9 +108,10 @@
     "johnflux layout" = "J_JOHNFLUX_SPLIT",
     "group.quotes" = "S_QUOTE_GROUP",
     "mark" = "M_REVIEW_MARKERS",
-    "aggressive" = c("H_BOTH_ATTESTED_PREFER_JOINED", "H_JOIN_FRAGMENT", "H_JOIN_UNKNOWN_HYPHEN_DROP", "H_SUFFIX",
-                     "J_UNMARKED_WORD_FUSE", "S_ORTHOGRAPHIC", "S_ELLIPSIS_BEFORE_CAPITAL", "S_MONTH_BEFORE_CAPITAL",
-                     "S_DEGREE_END", "S_NUMBER_OR_LIST_WEAK", "S_LOWERCASE_AT_WRAP", "S_MISSING_SPACE_BEFORE_CAPITAL")
+    "aggressive" = c("H_BOTH_ATTESTED_PREFER_JOINED", "H_JOIN_FRAGMENT", "H_JOIN_UNKNOWN_HYPHEN_DROP", "H_PATTERN",
+                     "H_SUFFIX", "J_UNMARKED_WORD_FUSE", "S_ORTHOGRAPHIC", "S_ELLIPSIS_BEFORE_CAPITAL",
+                     "S_MONTH_BEFORE_CAPITAL", "S_DEGREE_END", "S_NUMBER_OR_LIST_WEAK", "S_LOWERCASE_AT_WRAP",
+                     "S_MISSING_SPACE_BEFORE_CAPITAL")
   )
   for (policy in names(presets)) rules$policy[match(presets[[policy]], rules$rule)] <- policy
 
@@ -120,7 +126,8 @@
   rules$audit <- rules$rule
   child <- nzchar(rules$requires)
   rules$audit[child] <- rules$requires[child]
-  rules$audit[rules$rule %in% c("M_REVIEW_MARKERS", "S_CHKTEX_12", "S_CHKTEX_13", "S_ORTHOGRAPHIC")] <- ""
+  rules$audit[rules$rule %in% c("M_REVIEW_MARKERS", "S_CHKTEX_12", "S_CHKTEX_13", "S_ORTHOGRAPHIC",
+                                "H_EXACT_ENTRY", "H_DIALECTS")] <- ""
   rules$required <- rules$rule == "S_PARAGRAPH_END"
   rules
 })

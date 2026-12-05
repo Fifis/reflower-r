@@ -4,7 +4,9 @@
 #' from punctuation and nearby text. Abbreviation classes and likely sentence
 #' starters help distinguish non-terminal periods.
 #'
-#' @param x Character vector of physical lines, or a string containing newlines.
+#' @param x Character vector of physical lines, or a string containing newlines. An `alto.hyphens` attribute, as
+#'   set by [readAlto()], supplies the complete words of hyphenated line endings: a data frame with the element
+#'   number of the line (`line`) and the word (`subs.content`).
 #' @param abbreviations Editable abbreviation classes from [abbrevs()]. Use
 #'   [learnAbbreviations()] to suggest forms for manual addition to a class.
 #' @param lang Dictionary language. `UK`, `GB` and `EN` select British English; `USA` selects American English.
@@ -74,6 +76,13 @@
 #'   also occur in lowercase but never capitalised mid-sentence, and treats them as likely sentence starters after
 #'   initials, abbreviations, ellipses and numbers, though not after titles.
 #'
+#'   Further hyphen evidence: `H_ALTO` follows ALTO metadata, which settles a wrap outright. `H_BEFORE_PUNCT` keeps a
+#'   hyphen followed by punctuation, as in `pre-, peri- and post-war`. `H_EXACT_ENTRY` treats a hyphenated spelling
+#'   as unknown when Hunspell accepts it only because its parts are words. `H_DIALECTS` adds the verdicts of the other
+#'   English dictionary to the evidence and notes disagreement. `H_PATTERN` reads the LibreOffice hyphenation patterns
+#'   (`hyph_en_GB.dic` or `hyph_en_US.dic`, installed by `data-raw/build-dictionaries.R`) and treats a break they
+#'   allow as weak evidence of a discretionary hyphen. Without the pattern files, the evidence is `NA`.
+#'
 #'   Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
 #'   The passes are `paragraphs`, `hyphens`, `joins`, `layout`, `sentences` and `review`. Even when excluding a pass,
 #'   reflow still assembles the text, maps source positions and closes each paragraph.
@@ -135,6 +144,11 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
+  # Keep ALTO metadata before the lines are pasted together, which drops attributes.
+  alto <- attr(x, "alto.hyphens", exact = TRUE)
+  if (!is.null(alto) && !(is.data.frame(alto) && all(c("line", "subs.content") %in% names(alto)))) {
+    stop("The alto.hyphens attribute must be a data frame with columns line and subs.content.")
+  }
   # Resolve the selected language to the name used by the bundled dictionary files.
   lang <- lang[1L]
   if (!is.character(lang) || length(lang) != 1L || is.na(lang) || !lang %in% c("UK", "GB", "USA", "EN")) {
@@ -189,6 +203,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
   custom.dictionary <- !is.null(dictionary)
   dictionary <- .newReflowDictionary(lang, petals[["J_UNMARKED_WORD"]], dictionary)
+  # Further hyphen evidence: listed hyphenated spellings, the other dialect's verdicts and hyphenation patterns.
+  support <- list(entry = dictionary$entry, dialect = dictionary$dialect, pattern = .newReflowHyphenation(lang))
   # The audit also applies the user's overrides: each recorded decision returns the choice to carry out.
   decisions <- .newReflowAudit(overrides)
 
@@ -230,7 +246,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     # 3. Join lines and repair split words within the chosen paragraph. The join stage maps every retained
     # character back to its physical line and column, including punctuation moved by a repair.
     joined <- .reflowJoins(physical[ids], normalised[ids], ids, tab.width, dictionary$lookup, record,
-                           dictionary$can.repair.unmarked, count.intact, petals)
+                           dictionary$can.repair.unmarked, count.intact, petals, support, alto)
     paragraph.texts[paragraph] <- joined$text
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
