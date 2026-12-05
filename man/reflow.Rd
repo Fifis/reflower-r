@@ -24,7 +24,8 @@ reflow(
   exclude = character(),
   dictionary = NULL,
   overrides = NULL,
-  details = TRUE
+  details = TRUE,
+  warn = FALSE
 )
 }
 \arguments{
@@ -88,9 +89,12 @@ fresh audit before reusing further overrides.}
 
 \item{details}{Return the full list described below? \code{FALSE} returns only the output lines, with the audit
 attached as the attribute \code{"audit"}. Use \code{\link[=audit]{audit()}} to extract the audit from either form.}
+
+\item{warn}{Announce ambiguous decisions with a single warning that counts them and names the most frequent
+rules? The warning does not change the text or the audit.}
 }
 \value{
-With \code{details = TRUE}, a list with five components:
+With \code{details = TRUE}, a list with six components:
 \describe{
 \item{\code{text}}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
@@ -100,11 +104,13 @@ Hyphen alternatives may contain several choices separated by \code{|}. Context i
 \item{\code{summary}}{List containing counts of paragraphs, output lines (\code{sentences}), and audit decisions,
 counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
 \code{paragraph.mode}, \code{indent.baseline} and \code{paragraph.end.lines} describe the chosen paragraph grouping.
+\code{double.space} reports whether the input appears to use two spaces between sentences.
 Counts include all recorded decisions even when \code{audit = "ambiguous"}.}
 \item{\code{paragraphs}}{Character vector with one reconstructed paragraph per element, after joining and word
 repair but before sentence segmentation and marker insertion.}
 \item{\code{input}}{Character vector of physical input lines after embedded line breaks have been expanded.
 Audit line numbers refer to its elements.}
+\item{\code{wrap.profile}}{Line-width diagnostics of the input from \code{\link[=wrapProfile]{wrapProfile()}}.}
 }
 With \code{details = FALSE}, the character vector \code{text} with the audit table as its \code{"audit"} attribute.
 }
@@ -133,6 +139,13 @@ a bare capital tip a weak decision, which is recorded under the parent audit rul
 Keep sentence punctuation inside balanced brackets with the surrounding sentence. Spaced ellipses are
 treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
 A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
+
+A paragraph of at least two lines with no terminal punctuation, each of at most six words, is treated as a list:
+the \code{J_LIST_LINES} petal keeps each line apart. When most runs of two or more spaces between words follow
+terminal punctuation, the input is taken to use two spaces between sentences, and the \code{S_DOUBLE_SPACE} petal
+ends a sentence at such a gap. The \code{S_ORTHOGRAPHIC} petal learns from the whole input which capitalised words
+also occur in lowercase but never capitalised mid-sentence, and treats them as likely sentence starters after
+initials, abbreviations, ellipses and numbers, though not after titles.
 
 Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
 The passes are \code{paragraphs}, \code{hyphens}, \code{joins}, \code{layout}, \code{sentences} and \code{review}. Even when excluding a pass,

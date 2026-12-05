@@ -35,8 +35,12 @@
   lower.word <- tolower(word)
   starter <- candidate$starter
   # Titles and references normally introduce names and identifiers. I and A may be initials after a title.
-  if (petals[["S_TITLE"]] && lower.word %in% abbreviations$title) {
-    return(list(rule = "S_TITLE", keep = !starter || candidate$next.word %in% c("I", "A"), chk12 = TRUE))
+  # A starter learned from the document's orthography is ignored here: a name such as Rose is also a common noun.
+  # A missing space can chain a title to the previous sentence, as in `Tuesday.Mr`, so also try the last segment.
+  if (petals[["S_TITLE"]] &&
+      (lower.word %in% abbreviations$title || sub("^.*\\.", "", lower.word) %in% abbreviations$title)) {
+    title.starter <- starter && !isTRUE(candidate$ortho.starter)
+    return(list(rule = "S_TITLE", keep = !title.starter || candidate$next.word %in% c("I", "A"), chk12 = TRUE))
   }
   if (petals[["S_REFERENCE"]] && lower.word %in% abbreviations$reference) {
     return(list(rule = "S_REFERENCE", keep = !starter, chk12 = TRUE))

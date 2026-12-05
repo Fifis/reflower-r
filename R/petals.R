@@ -40,6 +40,7 @@
       J_UNMARKED_WORD_FUSE = "Join a recognised word without a hyphen if the dictionary rejects a fragment."
     )),
     .petalRows("layout", c(
+      J_LIST_LINES = "Keep each line of a short paragraph without terminal punctuation, such as a list, apart.",
       J_JOHNFLUX = "Flag a physical boundary suggested by indentation, punctuation or a quotation.",
       J_JOHNFLUX_SPLIT = "Turn a layout hint into an output line break.",
       J_STRUCTURE = "Flag likely tables, grammar, numbered headings or page footers."
@@ -53,6 +54,8 @@
       S_DOTTED_INITIAL = "Protect intermediate dots in contiguous initials.",
       S_ABBREVIATION_INTERNAL = "Protect intermediate dots in known abbreviations.",
       S_EMBEDDED_DOT = "Keep a full stop embedded in a token such as a filename.",
+      S_DOUBLE_SPACE = "End a sentence at two spaces after terminal punctuation when the input uses that convention.",
+      S_ORTHOGRAPHIC = "Treat a capital seen in lowercase elsewhere, never mid-sentence, as a likely sentence starter.",
       S_DIALOGUE_TAG = "Keep a reporting tag with the quotation it follows.",
       S_ELLIPSIS = "Use a familiar sentence starter to decide a break after an ellipsis.",
       S_ELLIPSIS_BEFORE_CAPITAL = "Allow a break after an ellipsis before a less familiar capitalised word.",
@@ -101,8 +104,8 @@
     "group.quotes" = "S_QUOTE_GROUP",
     "mark" = "M_REVIEW_MARKERS",
     "aggressive" = c("H_BOTH_ATTESTED_PREFER_JOINED", "H_JOIN_FRAGMENT", "H_JOIN_UNKNOWN_HYPHEN_DROP", "H_SUFFIX",
-                     "J_UNMARKED_WORD_FUSE", "S_ELLIPSIS_BEFORE_CAPITAL", "S_MONTH_BEFORE_CAPITAL", "S_DEGREE_END",
-                     "S_NUMBER_OR_LIST_WEAK", "S_LOWERCASE_AT_WRAP", "S_MISSING_SPACE_BEFORE_CAPITAL")
+                     "J_UNMARKED_WORD_FUSE", "S_ORTHOGRAPHIC", "S_ELLIPSIS_BEFORE_CAPITAL", "S_MONTH_BEFORE_CAPITAL",
+                     "S_DEGREE_END", "S_NUMBER_OR_LIST_WEAK", "S_LOWERCASE_AT_WRAP", "S_MISSING_SPACE_BEFORE_CAPITAL")
   )
   for (policy in names(presets)) rules$policy[match(presets[[policy]], rules$rule)] <- policy
 
@@ -117,7 +120,7 @@
   rules$audit <- rules$rule
   child <- nzchar(rules$requires)
   rules$audit[child] <- rules$requires[child]
-  rules$audit[rules$rule %in% c("M_REVIEW_MARKERS", "S_CHKTEX_12", "S_CHKTEX_13")] <- ""
+  rules$audit[rules$rule %in% c("M_REVIEW_MARKERS", "S_CHKTEX_12", "S_CHKTEX_13", "S_ORTHOGRAPHIC")] <- ""
   rules$required <- rules$rule == "S_PARAGRAPH_END"
   rules
 })

@@ -45,6 +45,8 @@
 #'   fresh audit before reusing further overrides.
 #' @param details Return the full list described below? `FALSE` returns only the output lines, with the audit
 #'   attached as the attribute `"audit"`. Use [audit()] to extract the audit from either form.
+#' @param warn Announce ambiguous decisions with a single warning that counts them and names the most frequent
+#'   rules? The warning does not change the text or the audit.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
 #'   joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
 #'   requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
@@ -65,6 +67,13 @@
 #'   treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
 #'   A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
 #'
+#'   A paragraph of at least two lines with no terminal punctuation, each of at most six words, is treated as a list:
+#'   the `J_LIST_LINES` petal keeps each line apart. When most runs of two or more spaces between words follow
+#'   terminal punctuation, the input is taken to use two spaces between sentences, and the `S_DOUBLE_SPACE` petal
+#'   ends a sentence at such a gap. The `S_ORTHOGRAPHIC` petal learns from the whole input which capitalised words
+#'   also occur in lowercase but never capitalised mid-sentence, and treats them as likely sentence starters after
+#'   initials, abbreviations, ellipses and numbers, though not after titles.
+#'
 #'   Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
 #'   The passes are `paragraphs`, `hyphens`, `joins`, `layout`, `sentences` and `review`. Even when excluding a pass,
 #'   reflow still assembles the text, maps source positions and closes each paragraph.
@@ -82,7 +91,7 @@
 #'   A forced paragraph ending without terminal punctuation points to its last character.
 #'   Audit IDs have the form `line:column:kind` and refer to the unchanged input.
 #'
-#' @return With `details = TRUE`, a list with five components:
+#' @return With `details = TRUE`, a list with six components:
 #'   \describe{
 #'     \item{`text`}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 #'       Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
@@ -92,11 +101,13 @@
 #'     \item{`summary`}{List containing counts of paragraphs, output lines (`sentences`), and audit decisions,
 #'       counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
 #'       `paragraph.mode`, `indent.baseline` and `paragraph.end.lines` describe the chosen paragraph grouping.
+#'       `double.space` reports whether the input appears to use two spaces between sentences.
 #'       Counts include all recorded decisions even when `audit = "ambiguous"`.}
 #'     \item{`paragraphs`}{Character vector with one reconstructed paragraph per element, after joining and word
 #'       repair but before sentence segmentation and marker insertion.}
 #'     \item{`input`}{Character vector of physical input lines after embedded line breaks have been expanded.
 #'       Audit line numbers refer to its elements.}
+#'     \item{`wrap.profile`}{Line-width diagnostics of the input from [wrapProfile()].}
 #'   }
 #'   With `details = FALSE`, the character vector `text` with the audit table as its `"audit"` attribute.
 #' @export
@@ -120,7 +131,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
                    repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
                    aggressive = TRUE, include = character(), exclude = character(),
-                   dictionary = NULL, overrides = NULL, details = TRUE) {
+                   dictionary = NULL, overrides = NULL, details = TRUE, warn = FALSE) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -153,6 +164,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     stop("aggressive must be TRUE or FALSE.")
   }
   if (!is.logical(details) || length(details) != 1L || is.na(details)) stop("details must be TRUE or FALSE.")
+  if (!is.logical(warn) || length(warn) != 1L || is.na(warn)) stop("warn must be TRUE or FALSE.")
   # A custom recogniser replaces the bundled dictionary. Its verdicts are checked when it is first queried.
   if (!is.null(dictionary) && !is.function(dictionary)) {
     stop("dictionary must be NULL or a function returning TRUE, FALSE or NA for each word.")
@@ -195,6 +207,14 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
   count.intact <- .newReflowSpellingCounts(normalised, groups)
 
+  # Gather document-wide evidence for the sentence rules: whether two spaces separate sentences in the source,
+  # and the orthography of each word type, read from the paragraphs as grouped but not yet repaired.
+  spacing <- .doubleSpaceConvention(physical)
+  double.space <- petals[["S_DOUBLE_SPACE"]] && spacing$active
+  orthography <- if (petals[["S_ORTHOGRAPHIC"]]) {
+    .orthographicContext(vapply(groups, function(ids) paste(normalised[ids], collapse = " "), character(1)))
+  }
+
   # Paragraph review labels belong after the earlier physical line. Its output position is known after joining.
   review.lines <- if (mark.reviews && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
   output <- vector("list", length(groups))
@@ -215,7 +235,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
     boundaries <- .reflowSentences(joined$text, joined$map.line, joined$map.column, joined$layout.ends,
-                                   abbreviations, record, petals)
+                                   abbreviations, record, petals, double.space, orthography)
 
     # 5. Render review markers after all decisions. Punctuation inside a label cannot affect a rule.
     positions <- if (mark.reviews) {
@@ -237,12 +257,22 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                   dictionary_language = if (custom.dictionary) "custom" else lang,
                   dictionary_loaded = dictionary$loaded(),
                   paragraph.mode = paragraphs, indent.baseline = grouping$baseline,
-                  paragraph.end.lines = vapply(groups, function(ids) utils::tail(ids, 1L), integer(1)))
+                  paragraph.end.lines = vapply(groups, function(ids) utils::tail(ids, 1L), integer(1)),
+                  double.space = spacing$active)
+  # Announce ambiguous decisions once per call, with the three most frequent rules among them.
+  if (warn && summary$ambiguous > 0L) {
+    rules <- sort(table(log$rule[log$ambiguous]), decreasing = TRUE)
+    top <- utils::head(rules, 3L)
+    warning("reflow() made ", summary$ambiguous, " ambiguous decision", if (summary$ambiguous > 1L) "s", " (",
+            paste0(names(top), ": ", top, collapse = ", "), if (length(rules) > 3L) ", ...", "). ",
+            "Inspect audit(result), or set mark = TRUE to label them in the text.", call. = FALSE)
+  }
   if (audit == "ambiguous") log <- log[log$ambiguous, , drop = FALSE]
   rownames(log) <- NULL
 
   text <- if (length(output)) unlist(output, use.names = FALSE) else character()
   # The plain form carries its audit as an attribute, so that audit() and overrides still have the IDs.
   if (!details) return(structure(text, audit = log))
-  list(text = text, audit = log, summary = summary, paragraphs = paragraph.texts, input = physical)
+  list(text = text, audit = log, summary = summary, paragraphs = paragraph.texts, input = physical,
+       wrap.profile = wrapProfile(physical))
 }

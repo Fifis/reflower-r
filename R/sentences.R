@@ -4,6 +4,64 @@
                         "Therefore", "Thus", "Meanwhile", "Although", "When", "After", "Before", "If", "For",
                         "In", "On", "At", "As", "A", "An", "What", "Who", "Why", "How", "Next", "Instead", "Finally")
 
+# Rules whose decision consults the sentence-starter evidence. A learned starter is reported only for these.
+.orthographic.rules <- c("S_INITIAL", "S_DOTTED", "S_ABBREVIATION", "S_REFERENCE", "S_CONNECTIVE", "S_MONTH",
+                         "S_ELLIPSIS", "S_NUMBER_OR_LIST", "S_DIALOGUE_TAG")
+
+# Decide whether the input follows the typewriter convention of two spaces between sentences. Count the runs of
+# two or more horizontal whitespace characters between visible characters, which excludes indentation, and require
+# that most of them follow terminal punctuation. Justified text spreads such runs between ordinary words instead.
+.doubleSpaceConvention <- function(physical, min.count = 2L, min.share = 0.8) {
+  # The look-behind and look-ahead require a visible character (\S) on each side of the run of \h characters.
+  runs <- gregexpr("(?<=\\S)\\h{2,}(?=\\S)", physical, perl = TRUE)
+  # For each run, test whether the text before it ends with terminal punctuation and optional closing marks.
+  after <- unlist(mapply(function(line, at) {
+    if (at[1L] < 0L) return(logical())
+    grepl("[.!?\u2026][\u201d\u2019\"')\\]}]*$", substring(line, 1L, at - 1L), perl = TRUE)
+  }, physical, runs, SIMPLIFY = FALSE), use.names = FALSE)
+  count <- sum(after)
+  list(active = count >= min.count && count >= min.share * length(after), after.punctuation = count,
+       runs = length(after))
+}
+
+# Check whether two or more spaces followed a candidate in the source. Joined text holds single spaces, so compare
+# the original columns of the candidate's last character and of the next visible character on the same line.
+.sentenceDoubleSpace <- function(end, gap, map.line, map.column) {
+  following <- end + gap + 1L
+  gap > 0L && following <= length(map.line) && !is.na(map.line[end]) && !is.na(map.line[following]) &&
+    map.line[end] == map.line[following] && map.column[following] - map.column[end] > 2L
+}
+
+# Learn the orthographic context of word types across the document, after Kiss and Strunk's Punkt: which types
+# occur in lowercase anywhere, and which occur capitalised in the middle of a sentence.
+.orthographicContext <- function(paragraphs) {
+  lower <- upper.mid <- character()
+  for (text in paragraphs) {
+    tokens <- strsplit(text, "\\h+", perl = TRUE)[[1L]]
+    tokens <- tokens[nzchar(tokens)]
+    if (!length(tokens)) next
+    # A token starts a sentence-like position at the start of a paragraph or after a token ending in terminal
+    # punctuation with optional closing marks. Everywhere else, a capital is mid-sentence.
+    begin <- c(TRUE, grepl("[.!?\u2026][\u201d\u2019\"')\\]}]*$", utils::head(tokens, -1L), perl = TRUE))
+    # The word is a run of letters and marks with optional internal apostrophes. It must start the token, after
+    # any opening quotes or brackets, so that a suffix such as the `th` of `5th` is not counted as a word.
+    at <- regexpr("[\\p{L}\\p{M}]+(?:['\u2019][\\p{L}\\p{M}]+)*", tokens, perl = TRUE)
+    openers <- attr(regexpr("^[\"'\u201c\u2018(\\[{]*", tokens, perl = TRUE), "match.length")
+    valid <- at > 0L & at == openers + 1L
+    words <- rep("", length(tokens))
+    words[valid] <- regmatches(tokens, at)[valid[at > 0L]]
+    lower <- c(lower, tolower(words[grepl("^\\p{Ll}", words, perl = TRUE)]))
+    upper.mid <- c(upper.mid, tolower(words[grepl("^\\p{Lu}", words, perl = TRUE) & !begin]))
+  }
+  list(lower = unique(lower), upper.mid = unique(upper.mid))
+}
+
+# A capitalised word is a likely sentence starter if its type occurs in lowercase and never capitalised mid-sentence.
+.orthographicStarter <- function(word, context) {
+  key <- tolower(word)
+  nzchar(key) && key %in% context$lower && !key %in% context$upper.mid
+}
+
 # Find approximate URL, email and DOI spans once per paragraph.
 .sentenceProtected <- function(text, petals) {
   # Include URL paths and queries. Email domains must contain at least one dot.
@@ -111,6 +169,13 @@
     # A lowercase continuation may instead be an OCR sentence boundary with a missing space.
     ambiguous <- grepl("^\\p{Ll}", candidate$tail.text, perl = TRUE)
 
+  # 1a. In a document that separates sentences with two spaces, such a gap after the punctuation ends a sentence.
+  # Conflicting evidence, such as an abbreviation or a follower that cannot start a sentence, still needs review.
+  } else if (petals[["S_DOUBLE_SPACE"]] && isTRUE(candidate$double.space)) {
+    rule <- "S_DOUBLE_SPACE"
+    split <- TRUE
+    ambiguous <- !is.null(abbreviation) || !can.start
+
   # 2. Ellipses and dialogue need contextual decisions even when there is no intervening whitespace.
   } else if (petals[["S_DIALOGUE_TAG"]] && .sentenceDialogueTag(candidate)) {
     rule <- "S_DIALOGUE_TAG"
@@ -184,12 +249,16 @@
     rule <- if (parenthetical) "S_PARENTHETICAL" else "S_QUOTE_GROUP"
     split <- FALSE
   }
-  flags <- c(if (!is.null(petal)) paste0("petal=", petal), if (chk12) "CHK12-like", if (chk13) "CHK13-like",
+  # Report a learned starter where the selected rule consulted the starter evidence.
+  orthographic <- isTRUE(candidate$ortho.starter) && rule %in% .orthographic.rules
+  flags <- c(if (!is.null(petal)) paste0("petal=", petal), if (orthographic) "petal=S_ORTHOGRAPHIC",
+             if (chk12) "CHK12-like", if (chk13) "CHK13-like",
              if (parenthetical) "inside-brackets", if (review) "inside-quote")
   list(rule = rule, split = split, ambiguous = ambiguous || length(flags) > 0L, flags = flags, review = review)
 }
 
-.reflowSentences <- function(text, map.line, map.column, layout.ends, abbreviations, record, petals) {
+.reflowSentences <- function(text, map.line, map.column, layout.ends, abbreviations, record, petals,
+                             double.space = FALSE, orthography = NULL) {
   size <- nchar(text)
   discretionary <- startsWith(names(petals), "S_") & names(petals) != "S_PARAGRAPH_END"
   if (any(petals[discretionary])) {
@@ -205,6 +274,12 @@
       pos <- positions[i]
       end <- ends[i]
       candidate <- .sentenceContext(text, i, candidates, map.line, protected)
+      # Document-wide orthography can mark a capitalised follower as a likely sentence starter.
+      candidate$ortho.starter <- !is.null(orthography) && !candidate$starter && candidate$upper &&
+        .orthographicStarter(candidate$next.word, orthography)
+      if (candidate$ortho.starter) candidate$starter <- TRUE
+      # Two source spaces after the candidate count only in a document that uses the convention.
+      candidate$double.space <- double.space && .sentenceDoubleSpace(end, candidate$gap, map.line, map.column)
       candidate$list.label <- petals[["S_LIST_LABEL"]] && candidate$punct == "." &&
         .sentenceListLabel(candidate, pos, map.line)
       decision <- .sentenceDecision(candidate, abbreviations, candidates$quote.inside[i],

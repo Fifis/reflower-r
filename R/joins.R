@@ -1,3 +1,6 @@
+# A line of a list keeps its own output line only when it is short. Longer unpunctuated lines are more often prose.
+.list.line.words <- 6L
+
 # Reconstruct one non-empty paragraph and keep a source position for each character.
 .reflowJoins <- function(physical, lines, ids, tab.width, lookup, record, can.repair.unmarked, count.intact, petals) {
   # The map uses the original lines for columns and the normalised lines for character widths.
@@ -30,7 +33,20 @@
     rep.int("", length(left.lines))
   }
 
-  if (!any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
+  # A paragraph of several short lines with no sentence-ending punctuation anywhere is more likely a list, a
+  # table or a run of headings than wrapped prose, so each line keeps its own output line. The regex finds a full
+  # stop, question or exclamation mark or ellipsis, optionally followed by closing quotes or brackets, and then
+  # whitespace or the end of the line. Normalised lines hold single spaces, so a split at spaces counts words.
+  terminal.pattern <- "[.!?\u2026][\u201d\u2019\"')\\]}]*(?:\\h|$)"
+  list.lines <- petals[["J_LIST_LINES"]] && length(lines) >= 2L && !any(grepl(terminal.pattern, lines, perl = TRUE)) &&
+    all(lengths(strsplit(lines, " ", fixed = TRUE)) <= .list.line.words)
+  list.evidence <- paste0(length(lines), " physical lines, none with terminal punctuation, each with at most ",
+                          .list.line.words, " words")
+  # List items are whole lines, so a wrap inside a list never repairs a word or attaches punctuation.
+  punct.wrap <- punct.wrap & !list.lines
+  unmarked.wrap <- unmarked.wrap & !list.lines
+
+  if (!list.lines && !any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
     # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
     p <- paste(lines, collapse = " ")
     map.line <- unlist(lapply(seq_along(lines), function(j) {
@@ -66,7 +82,7 @@
       }
 
       # Save the source position and context before any change at this join.
-      if (!is.null(decision) || nzchar(layout.hint)) {
+      if (!is.null(decision) || nzchar(layout.hint) || list.lines) {
         source.line <- ids[wrap]
         source.column <- utils::tail(columns[[wrap]], 1L)
         context <- paste0(substr(p, max(1L, nchar(p) - 64L), nchar(p)), " \u23ce ", substr(right, 1L, 65L))
@@ -86,6 +102,17 @@
         }
         if (decision$choice != "space") join <- ""
         if (decision$ambiguous) review.positions <- c(review.positions, nchar(p))
+      }
+
+      # In a list, each retained space at a wrap becomes an output line break, unless an override keeps the lines
+      # together. The list decision replaces a weaker layout hint at the same wrap, so each position has one
+      # layout record in the audit.
+      if (nzchar(join) && list.lines) {
+        split <- record(source.line, source.column, "layout", "J_LIST_LINES", "split", "keep", TRUE, list.evidence,
+                        context) == "split"
+        if (split) layout.ends <- c(layout.ends, nchar(p))
+        review.positions <- c(review.positions, nchar(p))
+        layout.hint <- ""
       }
 
       # Only the splitting refinement turns a hint into a boundary, and only at a retained space.
