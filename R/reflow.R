@@ -26,28 +26,35 @@
 #' @param layout With `"audit"`, record layout hints. `"johnflux"` also creates output line breaks at those hints.
 #'   `"ignore"` suppresses layout hints. Paragraph boundaries take priority in all three modes.
 #' @param group.quotes Keep sentences within balanced quotations together. Handles nested curly and straight quotes.
-#' @param aggressive Allow weaker evidence to guide word repairs and sentence splits. Examples include common
-#'   suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
-#'   space. Use `FALSE` to favour retaining hyphens and spaces and to make fewer tentative sentence splits.
+#' @param aggressive Enable the petals that use weaker evidence, such as a familiar suffix or a capital
+#'   after an ellipsis. Use `FALSE` to start with a more conservative selection.
+#' @param include Character vector of petal or pass names to enable after selecting the presets.
+#'   Including a refinement also enables its prerequisite. See [allRules()] for the catalogue.
+#' @param exclude Character vector of petal or pass names to disable. Exclusion takes priority over
+#'   inclusion and also disables dependent petals. The required `S_PARAGRAPH_END` petal closes each paragraph.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
 #'   joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
 #'   requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
 #'   Numeric ranges keep their dash without a space. Inline hyphens and paragraph boundaries are preserved.
 #'   Markers are inserted after sentence analysis.
 #'
-#'   A wrap next to punctuation can join without a space. To join an unmarked word automatically, both
-#'   `repair.unmarked` and `aggressive` must be true, the joined spelling must be recognised, and at least one
-#'   separate fragment must be rejected. If no dictionary is available, this check is skipped.
+#'   A wrap next to punctuation can join without a space. The `J_UNMARKED_WORD_FUSE` petal joins an unmarked
+#'   word when the dictionary recognises the joined spelling and rejects at least one fragment.
+#'   Its default policy uses `repair.unmarked` and `aggressive`. A missing dictionary leaves the space in place.
 #'   Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
 #'
 #'   A month abbreviation followed by a plausible day or year stays with the date, as in `Jan. 31`.
 #'   A preceding day favours keeping the text together before a bare capital, as in `12 Sept. London edition`.
-#'   Common sentence starters and closing marks favour a split. With `aggressive = FALSE`, a bare capital
-#'   supplies too little evidence to split after a month form. These decisions are recorded as `S_MONTH`.
+#'   Common sentence starters and closing marks favour a split. The `S_MONTH_BEFORE_CAPITAL` refinement lets
+#'   a bare capital tip a weak decision, which is recorded under the parent audit rule `S_MONTH`.
 #'
 #'   Keep sentence punctuation inside balanced brackets with the surrounding sentence. Spaced ellipses are
 #'   treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
 #'   A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
+#'
+#'   Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
+#'   The passes are `paragraphs`, `hyphens`, `joins`, `layout`, `sentences` and `review`. Even when excluding a pass,
+#'   reflow still assembles the text, maps source positions and closes each paragraph.
 #'
 #'   The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 #'   Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.
@@ -88,7 +95,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                    paragraphs = c("blank", "indent", "both"), indent.min = 2L, indent.base = NULL,
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
                    repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
-                   aggressive = TRUE) {
+                   aggressive = TRUE, include = character(), exclude = character()) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -132,8 +139,11 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     stop("tab.width must be a positive whole number.")
   }
 
-  # Share these across paragraphs so the dictionary is loaded lazily and the audit covers the whole input.
-  dictionary <- .newReflowDictionary(lang, repair.unmarked)
+  # Resolve the presets and individual petal selections once before running the passes.
+  petals <- .activePetals(aggressive, paragraphs, repair.unmarked, layout, group.quotes, mark, include, exclude)
+  mark.reviews <- petals[["M_REVIEW_MARKERS"]]
+  # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
+  dictionary <- .newReflowDictionary(lang, petals[["J_UNMARKED_WORD"]])
   decisions <- .newReflowAudit()
 
   # 2. Choose paragraphs from the physical input before repairing any words.
@@ -144,15 +154,15 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Keep the raw lines for indentation and audit coordinates. In the working copy, \h and \v match runs of
   # horizontal or vertical whitespace. Collapse each run to a single space, then trim the line ends.
   normalised <- trimws(gsub("[\\h\\v]+", " ", physical, perl = TRUE))
-  grouping <- .reflowParagraphs(physical, normalised, paragraphs, indent.min, indent.base, indent.capital,
-                                tab.width, decisions$record)
+  grouping <- .reflowParagraphs(physical, normalised, indent.min, indent.base, indent.capital, tab.width,
+                                decisions$record, petals)
   groups <- grouping$groups
 
   # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
   count.intact <- .newReflowSpellingCounts(normalised, groups)
 
   # Paragraph review labels belong after the earlier physical line. Its output position is known after joining.
-  review.lines <- if (mark && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
+  review.lines <- if (mark.reviews && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
   output <- vector("list", length(groups))
   sentences.count <- 0L
   # Join and sentence rules report decisions within the paragraph currently being processed.
@@ -163,15 +173,15 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
     # 3. Join lines and repair split words within the chosen paragraph. The join stage maps every retained
     # character back to its physical line and column, including punctuation moved by a repair.
-    joined <- .reflowJoins(physical[ids], normalised[ids], ids, layout, tab.width, dictionary$lookup, record,
-                           dictionary$can.repair.unmarked, count.intact, aggressive)
+    joined <- .reflowJoins(physical[ids], normalised[ids], ids, tab.width, dictionary$lookup, record,
+                           dictionary$can.repair.unmarked, count.intact, petals)
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
     boundaries <- .reflowSentences(joined$text, joined$map.line, joined$map.column, joined$layout.ends,
-                                   abbreviations, group.quotes, record, aggressive = aggressive)
+                                   abbreviations, record, petals)
 
     # 5. Render review markers after all decisions. Punctuation inside a label cannot affect a rule.
-    positions <- if (mark) {
+    positions <- if (mark.reviews) {
       c(joined$review.positions, .reflowReviewPositions(joined$map.line, ids[review.lines[ids]]),
         boundaries$review.positions)
     } else {

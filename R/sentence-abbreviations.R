@@ -9,56 +9,64 @@
   length(suffixes) > 0L && any(startsWith(tolower(candidate$tail.text), paste0(suffixes, ".")))
 }
 
-# Decide whether a full stop after a known month abbreviation ends the sentence.
-.monthEndsSentence <- function(candidate, aggressive) {
+# Name the petal that splits after a month form, or return an empty name to keep the period inside the sentence.
+.monthEndingPetal <- function(candidate, before.capital) {
   # A day is 1 to 31, with an optional leading zero or ordinal suffix. A four-digit year also suggests a date.
   day <- "(?:0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?"
   # Match a whole token after ordinary spacing. Exclude units, decimals and thousands separators.
   date.right <- paste0("^\\h+(?:", day, "|[1-9][0-9]{3})(?![\\p{L}\\p{M}\\p{N}_]|[.,][0-9])")
   if (!candidate$closer && candidate$number &&
-      grepl(date.right, candidate$tail.text, ignore.case = TRUE, perl = TRUE)) return(FALSE)
+      grepl(date.right, candidate$tail.text, ignore.case = TRUE, perl = TRUE)) return("")
 
   # A familiar starter, a closing mark or a number outside the date pattern favours a boundary.
-  if (candidate$starter || candidate$closer || candidate$number) return(TRUE)
+  if (candidate$starter || candidate$closer || candidate$number) return("S_MONTH")
 
   # A separate day token before the month keeps a phrase such as the 12 Sept. London edition together.
   # The look-behind excludes digits attached to a word, a longer number or a decimal point.
+  if (!before.capital) return("")
   before.month <- substr(candidate$before, 1L, nchar(candidate$before) - nchar(candidate$word))
   date.left <- paste0("(?<![\\p{L}\\p{M}\\p{N}_.])", day, "\\h+$")
-  aggressive && !grepl(date.left, before.month, ignore.case = TRUE, perl = TRUE)
+  if (grepl(date.left, before.month, ignore.case = TRUE, perl = TRUE)) "" else "S_MONTH_BEFORE_CAPITAL"
 }
 
 # Abbreviation classes can veto a split after a single period. The first matching class takes precedence.
-.periodAbbreviation <- function(candidate, abbreviations, aggressive) {
+.periodAbbreviation <- function(candidate, abbreviations, petals) {
   word <- candidate$word
   lower.word <- tolower(word)
   starter <- candidate$starter
   # Titles and references normally introduce names and identifiers. I and A may be initials after a title.
-  if (lower.word %in% abbreviations$title) {
+  if (petals[["S_TITLE"]] && lower.word %in% abbreviations$title) {
     return(list(rule = "S_TITLE", keep = !starter || candidate$next.word %in% c("I", "A"), chk12 = TRUE))
   }
-  if (lower.word %in% abbreviations$reference) return(list(rule = "S_REFERENCE", keep = !starter, chk12 = TRUE))
+  if (petals[["S_REFERENCE"]] && lower.word %in% abbreviations$reference) {
+    return(list(rule = "S_REFERENCE", keep = !starter, chk12 = TRUE))
+  }
   # Only al., vs. and v. can split before a likely sentence starter.
-  if (lower.word %in% abbreviations$connective) {
+  if (petals[["S_CONNECTIVE"]] && lower.word %in% abbreviations$connective) {
     return(list(rule = "S_CONNECTIVE", keep = !starter || !lower.word %in% c("al", "vs", "v"), chk12 = TRUE))
   }
 
   # Keep the taxonomic formula n. sp. across physical wraps. Its final period can still end a sentence.
-  formula.start <- lower.word == "n" && grepl("^sp\\.", candidate$after, ignore.case = TRUE, perl = TRUE)
-  formula.continues <- lower.word == "sp" && candidate$lower &&
-    grepl("(?<![\\p{L}\\p{M}\\p{N}])n\\.\\h+sp$", candidate$before, ignore.case = TRUE, perl = TRUE)
-  if (formula.start || formula.continues) {
-    return(list(rule = "S_SCIENTIFIC_ABBREVIATION", keep = TRUE, chk12 = TRUE))
+  if (petals[["S_SCIENTIFIC_ABBREVIATION"]]) {
+    formula.start <- lower.word == "n" && grepl("^sp\\.", candidate$after, ignore.case = TRUE, perl = TRUE)
+    formula.continues <- lower.word == "sp" && candidate$lower &&
+      grepl("(?<![\\p{L}\\p{M}\\p{N}])n\\.\\h+sp$", candidate$before, ignore.case = TRUE, perl = TRUE)
+    if (formula.start || formula.continues) {
+      return(list(rule = "S_SCIENTIFIC_ABBREVIATION", keep = TRUE, chk12 = TRUE))
+    }
   }
 
   # Month spellings can also be names. Check the date context before applying the general flexible rule.
   flexible <- lower.word %in% abbreviations$flexible
-  if (flexible && lower.word %in% .month.abbreviations && (candidate$number || candidate$upper)) {
-    return(list(rule = "S_MONTH", keep = !.monthEndsSentence(candidate, aggressive), chk12 = TRUE))
+  if (petals[["S_MONTH"]] && flexible && lower.word %in% .month.abbreviations &&
+      (candidate$number || candidate$upper)) {
+    petal <- .monthEndingPetal(candidate, petals[["S_MONTH_BEFORE_CAPITAL"]])
+    return(list(rule = "S_MONTH", keep = !nzchar(petal), chk12 = TRUE,
+                petal = if (petal == "S_MONTH_BEFORE_CAPITAL") petal))
   }
 
   # A degree after a verb of attainment can complete a clause. A following bare capital is weaker evidence.
-  if (aggressive && flexible && candidate$upper && !starter && !candidate$closer &&
+  if (petals[["S_DEGREE_END"]] && flexible && candidate$upper && !starter && !candidate$closer &&
       lower.word %in% c("ph.d", "m.d")) {
     # Allow a determiner between the verb and the dotted degree at the end of the left context.
     attained <- paste0("(?i)\\b(?:earned|held|holds|received|obtained|completed|awarded)\\h+",
@@ -69,8 +77,9 @@
   }
 
   # Dotted acronyms and initials may terminate a sentence, especially before common starters.
-  dotted <- grepl("^(?:\\p{L}\\.)+\\p{L}$", word, perl = TRUE)
-  initial <- grepl("^\\p{Lu}$", word, perl = TRUE)
+  initial <- petals[["S_INITIAL"]] && grepl("^\\p{Lu}$", word, perl = TRUE)
+  dotted <- petals[["S_DOTTED"]] && grepl("^(?:\\p{L}\\.)+\\p{L}$", word, perl = TRUE)
+  flexible <- petals[["S_ABBREVIATION"]] && flexible
   if (!flexible && !dotted && !initial) return(NULL)
   rule <- if (initial) "S_INITIAL" else if (dotted) "S_DOTTED" else "S_ABBREVIATION"
   list(rule = rule, keep = !starter && !(candidate$closer && candidate$upper), chk12 = flexible)

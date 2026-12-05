@@ -19,7 +19,9 @@ reflow(
   repair.unmarked = TRUE,
   layout = c("audit", "johnflux", "ignore"),
   group.quotes = FALSE,
-  aggressive = TRUE
+  aggressive = TRUE,
+  include = character(),
+  exclude = character()
 )
 }
 \arguments{
@@ -59,9 +61,14 @@ and can join across page gaps. \code{"both"} uses either signal, with blank line
 
 \item{group.quotes}{Keep sentences within balanced quotations together. Handles nested curly and straight quotes.}
 
-\item{aggressive}{Allow weaker evidence to guide word repairs and sentence splits. Examples include common
-suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
-space. Use \code{FALSE} to favour retaining hyphens and spaces and to make fewer tentative sentence splits.}
+\item{aggressive}{Enable the petals that use weaker evidence, such as a familiar suffix or a capital
+after an ellipsis. Use \code{FALSE} to start with a more conservative selection.}
+
+\item{include}{Character vector of petal or pass names to enable after selecting the presets.
+Including a refinement also enables its prerequisite. See \code{\link[=allRules]{allRules()}} for the catalogue.}
+
+\item{exclude}{Character vector of petal or pass names to disable. Exclusion takes priority over
+inclusion and also disables dependent petals. The required \code{S_PARAGRAPH_END} petal closes each paragraph.}
 }
 \value{
 A list with three components:
@@ -89,19 +96,23 @@ requested, even when the evidence favours one spelling. Suspended forms and pros
 Numeric ranges keep their dash without a space. Inline hyphens and paragraph boundaries are preserved.
 Markers are inserted after sentence analysis.
 
-A wrap next to punctuation can join without a space. To join an unmarked word automatically, both
-\code{repair.unmarked} and \code{aggressive} must be true, the joined spelling must be recognised, and at least one
-separate fragment must be rejected. If no dictionary is available, this check is skipped.
+A wrap next to punctuation can join without a space. The \code{J_UNMARKED_WORD_FUSE} petal joins an unmarked
+word when the dictionary recognises the joined spelling and rejects at least one fragment.
+Its default policy uses \code{repair.unmarked} and \code{aggressive}. A missing dictionary leaves the space in place.
 Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
 
-A month abbreviation followed by a plausible day or year stays with the date, as in \code{Jan. 31}.
-A preceding day favours keeping the text together before a bare capital, as in \code{12 Sept. London edition}.
-Common sentence starters and closing marks favour a split. With \code{aggressive = FALSE}, a bare capital
-supplies too little evidence to split after a month form. These decisions are recorded as \code{S_MONTH}.
+A month abbreviation followed by a plausible day or year stays with the date, as in \verb{Jan. 31}.
+A preceding day favours keeping the text together before a bare capital, as in \verb{12 Sept. London edition}.
+Common sentence starters and closing marks favour a split. The \code{S_MONTH_BEFORE_CAPITAL} refinement lets
+a bare capital tip a weak decision, which is recorded under the parent audit rule \code{S_MONTH}.
 
 Keep sentence punctuation inside balanced brackets with the surrounding sentence. Spaced ellipses are
 treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
 A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
+
+Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
+The passes are \code{paragraphs}, \code{hyphens}, \code{joins}, \code{layout}, \code{sentences} and \code{review}. Even when excluding a pass,
+reflow still assembles the text, maps source positions and closes each paragraph.
 
 The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.

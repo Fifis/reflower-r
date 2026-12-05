@@ -1,6 +1,5 @@
 # Reconstruct one non-empty paragraph and keep a source position for each character.
-.reflowJoins <- function(physical, lines, ids, layout, tab.width, lookup, record, can.repair.unmarked,
-                         count.intact, aggressive) {
+.reflowJoins <- function(physical, lines, ids, tab.width, lookup, record, can.repair.unmarked, count.intact, petals) {
   # The map uses the original lines for columns and the normalised lines for character widths.
   columns <- lapply(physical, .reflowColumns)
   widths <- nchar(lines)
@@ -10,25 +9,28 @@
   # Screen each physical boundary before assembling the paragraph. Index i compares line i with line i + 1.
   left.lines <- utils::head(lines, -1L)
   right.lines <- lines[-1L]
-  hyphen.wrap <- grepl("[-\u2010\u2011\u00ad]$", left.lines, perl = TRUE)
-  dash.wrap <- grepl("[\u2013\u2014]$", left.lines, perl = TRUE)
+  # Match a trailing hyphen or dash once. A paragraph-final hyphen flag requires no wrap classification.
+  visible.wrap <- grepl("[-\u2010\u2011\u00ad\u2013\u2014]$", left.lines, perl = TRUE)
+  wrap.petals <- startsWith(names(petals), "H_") & names(petals) != "H_ORPHAN"
+  hyphen.wrap <- any(petals[wrap.petals]) & visible.wrap
 
   # Punctuation can attach before the listed closing characters or after an opening bracket. Matching both
-  # regexes at the line edges keeps this repair local to the wrap. Hyphen and dash cases take precedence.
-  punct.wrap <- !hyphen.wrap & !dash.wrap & (grepl("^[,;:!?%)\\]}]", right.lines, perl = TRUE) |
+  # regexes at the line edges keeps this repair local to the wrap. Visible hyphens and dashes have their own rules.
+  punct.wrap <- petals[["J_PUNCT"]] & !visible.wrap & (grepl("^[,;:!?%)\\]}]", right.lines, perl = TRUE) |
     grepl("[(\\[{]$", left.lines, perl = TRUE))
 
   # An unmarked word split can have a Unicode letter or mark on the left and at least two on the right,
   # with a lowercase first letter (\p{Ll}). The full checks run only after reconstruction reaches the wrap.
-  unmarked.wrap <- can.repair.unmarked() & grepl("[\\p{L}\\p{M}]$", left.lines, perl = TRUE) &
+  check.unmarked <- petals[["J_UNMARKED_WORD"]] && can.repair.unmarked()
+  unmarked.wrap <- check.unmarked & grepl("[\\p{L}\\p{M}]$", left.lines, perl = TRUE) &
     grepl("^\\p{Ll}[\\p{L}\\p{M}]", right.lines, perl = TRUE)
-  layout.hints <- if (layout != "ignore" && length(left.lines)) {
+  layout.hints <- if (petals[["J_JOHNFLUX"]] && length(left.lines)) {
     .reflowLayoutHints(physical, left.lines, right.lines, tab.width)
   } else {
     rep.int("", length(left.lines))
   }
 
-  if (!any(hyphen.wrap | dash.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
+  if (!any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
     # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
     p <- paste(lines, collapse = " ")
     map.line <- unlist(lapply(seq_along(lines), function(j) {
@@ -50,15 +52,17 @@
       # Decide what to do at the wrap. Use the reconstructed left side so earlier repairs can contribute
       # to the fragment we inspect here. Handle visible hyphens and dashes before punctuation and OCR repairs.
       decision <- NULL
-      if (hyphen.wrap[wrap] || dash.wrap[wrap]) {
-        decision <- .reflowHyphen(p, right, lookup, count.intact, aggressive)
-        decision$kind <- "hyphen"
-        decision$alternative <- paste(setdiff(c("drop", "retain", "space"), decision$choice), collapse = " | ")
+      if (hyphen.wrap[wrap]) {
+        decision <- .reflowHyphen(p, right, lookup, count.intact, petals)
+        if (!is.null(decision)) {
+          decision$kind <- "hyphen"
+          decision$alternative <- paste(setdiff(c("drop", "retain", "space"), decision$choice), collapse = " | ")
+        }
       } else if (punct.wrap[wrap]) {
         decision <- list(kind = "join", rule = "J_PUNCT", choice = "retain", alternative = "space",
                          ambiguous = TRUE, evidence = "Punctuation at physical line boundary")
       } else if (unmarked.wrap[wrap] && can.repair.unmarked()) {
-        decision <- .reflowUnmarkedJoin(p, right, lookup, count.intact, aggressive)
+        decision <- .reflowUnmarkedJoin(p, right, lookup, count.intact, petals)
       }
 
       # Save the source position and context before any change at this join.
@@ -83,9 +87,10 @@
         if (decision$ambiguous) review.positions <- c(review.positions, nchar(p))
       }
 
-      # A layout hint can split only where the chosen separator is a space.
+      # Only the splitting refinement turns a hint into a boundary, and only at a retained space.
       if (nzchar(join) && nzchar(layout.hint)) {
-        force <- layout == "johnflux"
+        force <- petals[["J_JOHNFLUX_SPLIT"]]
+        if (force) layout.hint <- paste0(layout.hint, "; petal=J_JOHNFLUX_SPLIT")
         record(source.line, source.column, "layout", "J_JOHNFLUX", if (force) "split" else "keep",
                if (force) "keep" else "split", TRUE, layout.hint, context)
         if (force) layout.ends <- c(layout.ends, nchar(p))
@@ -99,19 +104,21 @@
     }
   }
 
-  # Flag the first physical line matching any of these shapes: a table border starting with | or +,
-  # a grammar label followed by := or ::=, a dotted section number, or a footer such as Grover [Page 15].
-  structure.pattern <- paste0("^(?:[|+][-+|]{2,}|[[:alnum:]_-]+\\s*::?=|",
-                              "[[:digit:]]+(?:\\.[[:digit:]]+)+\\.?\\s|[[:alnum:][:space:]]+\\[Page [[:digit:]]+\\])")
-  structure.line <- which(grepl(structure.pattern, lines, perl = TRUE))
-  if (length(structure.line)) {
-    j <- structure.line[1L]
-    record(ids[j], columns[[j]][1L], "structure", "J_STRUCTURE", "reflow", "pre-filter or parse structurally",
-           TRUE, "Possible numbered heading, grammar, table or page footer", substr(lines[j], 1L, 140L))
+  if (petals[["J_STRUCTURE"]]) {
+    # Flag the first physical line matching a table border starting with | or +, a grammar label followed
+    # by := or ::=, a dotted section number, or a footer such as Grover [Page 15].
+    structure.pattern <- paste0("^(?:[|+][-+|]{2,}|[[:alnum:]_-]+\\s*::?=|",
+                                "[[:digit:]]+(?:\\.[[:digit:]]+)+\\.?\\s|[[:alnum:][:space:]]+\\[Page [[:digit:]]+\\])")
+    structure.line <- which(grepl(structure.pattern, lines, perl = TRUE))
+    if (length(structure.line)) {
+      j <- structure.line[1L]
+      record(ids[j], columns[[j]][1L], "structure", "J_STRUCTURE", "reflow", "pre-filter or parse structurally",
+             TRUE, "Possible numbered heading, grammar, table or page footer", substr(lines[j], 1L, 140L))
+    }
   }
 
   # An unmatched hyphen at the end of the paragraph needs review.
-  if (grepl("[-\u2010\u2011\u00ad]$", p, perl = TRUE)) {
+  if (petals[["H_ORPHAN"]] && grepl("[-\u2010\u2011\u00ad]$", p, perl = TRUE)) {
     record(utils::tail(map.line, 1L), utils::tail(map.column, 1L), "hyphen", "H_ORPHAN", "keep", "", TRUE,
            "No same-paragraph continuation; inspect the original text.", substr(p, max(1L, nchar(p) - 69L), nchar(p)))
     review.positions <- c(review.positions, nchar(p))
@@ -158,7 +165,7 @@
 }
 
 # Check OCR-style wraps inside a word where the physical line has no visible hyphen.
-.reflowUnmarkedJoin <- function(left, right, lookup, count.intact, aggressive) {
+.reflowUnmarkedJoin <- function(left, right, lookup, count.intact, petals) {
   # Require at least two letters or combining marks on each side. The negative look-behind on the left
   # prevents taking the end of a word that is already joined to a letter, mark, number or hyphen.
   left.match <- regexpr("(?<![\\p{L}\\p{M}\\p{N}-])[\\p{L}\\p{M}]{2,}$", left, perl = TRUE)
@@ -170,10 +177,10 @@
   known <- lookup(c(joined, left.word, right.word), optional = TRUE)
   if (is.null(known) || !isTRUE(known[1L])) return(NULL)
 
-  # Record every recognised joined form. Aggressive mode removes the space if a fragment is rejected.
-  fuse <- aggressive && any(known[-1L] == FALSE, na.rm = TRUE)
+  # Record every recognised joined form. The fusing refinement removes the space if a fragment is rejected.
+  fuse <- petals[["J_UNMARKED_WORD_FUSE"]] && any(known[-1L] == FALSE, na.rm = TRUE)
+  evidence <- paste0("known(joined/left/right)=", paste(known, collapse = "/"), "; intact count=", count.intact(joined))
+  if (fuse) evidence <- paste0(evidence, "; petal=J_UNMARKED_WORD_FUSE")
   list(kind = "join", rule = "J_UNMARKED_WORD", choice = if (fuse) "retain" else "space",
-       alternative = if (fuse) "space" else "retain", ambiguous = TRUE,
-       evidence = paste0("known(joined/left/right)=", paste(known, collapse = "/"), "; intact count=",
-                         count.intact(joined)))
+       alternative = if (fuse) "space" else "retain", ambiguous = TRUE, evidence = evidence)
 }

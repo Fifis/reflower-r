@@ -71,12 +71,20 @@
   findInterval(ends, sort(pairs$starts)) > findInterval(ends, pairs$ends)
 }
 
+# Recognise three or four spaced full stops as one candidate. The look-ahead requires a space in
+# the sequence. Ordinary runs of adjacent punctuation keep their full length.
+.sentence.punctuation <- paste0("(?=\\.[.\\h]*\\h\\.)\\.(?:\\h*\\.){2,3}(?!\\.)[!?\u2026]*", "|[.!?\u2026]+")
+
+# When only the paragraph ending is needed, find terminal punctuation and its attached closing marks
+# or footnotes without discovering each interior candidate or pairing delimiters.
+.terminalSentencePunctuation <- function(text) {
+  suffix <- "[\\)\\]\\}\u201d\u2019\"'\u00b9\u00b2\u00b3\u2070\u2074-\u2079]*$"
+  regexpr(paste0("(?:", .sentence.punctuation, ")", suffix), text, perl = TRUE)[1L]
+}
+
 # Locate punctuation first, then extend each candidate through attached closers and footnote digits.
 .sentenceCandidates <- function(text, group.quotes = FALSE, protected = NULL) {
-  # Recognise a sequence of three or four spaced full stops as one candidate. The look-ahead
-  # requires a space within the sequence. Ordinary runs of adjacent punctuation keep their full length.
-  spaced <- "(?=\\.[.\\h]*\\h\\.)\\.(?:\\h*\\.){2,3}(?!\\.)[!?\u2026]*"
-  runs <- gregexpr(paste0(spaced, "|[.!?\u2026]+"), text, perl = TRUE)[[1L]]
+  runs <- gregexpr(.sentence.punctuation, text, perl = TRUE)[[1L]]
   found <- runs > 0L
   punct.ends <- as.integer((runs + attr(runs, "match.length") - 1L)[found])
   positions <- as.integer(runs[found])

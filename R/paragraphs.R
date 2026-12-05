@@ -14,11 +14,14 @@
 }
 
 # Choose paragraph boundaries before repairing words. Group the original line numbers for the audit.
-.reflowParagraphs <- function(physical, normalised, mode, indent.min, indent.base, indent.capital, tab.width, record) {
+.reflowParagraphs <- function(physical, normalised, indent.min, indent.base, indent.capital, tab.width, record,
+                              petals) {
   ids <- which(nzchar(normalised))
-  baseline <- if (mode == "blank") NULL else if (is.null(indent.base)) 0L else indent.base
+  # Measure indentation only when an indentation or page-gap petal needs it.
+  inspect <- any(petals[c("P_INDENT", "P_INDENT_CASE", "P_PAGE_GAP")])
+  baseline <- if (inspect) if (is.null(indent.base)) 0L else indent.base
   if (!length(ids)) return(list(groups = list(), baseline = baseline, review.lines = integer()))
-  if (mode != "blank") {
+  if (inspect) {
     indent <- .reflowIndent(physical[ids], tab.width)
     if (is.null(indent.base)) baseline <- min(indent)
   }
@@ -27,23 +30,24 @@
   following <- ids[-1L]
   blank.gap <- following - previous > 1L
   rule <- rep("", length(following))
-  if (mode != "indent") rule[blank.gap] <- "P_BLANK"
+  if (petals[["P_BLANK"]]) rule[blank.gap] <- "P_BLANK"
 
-  if (mode != "blank" && length(following)) {
-    # An explicit blank separator takes priority in both mode.
+  if (inspect && length(following)) {
+    # An enabled blank-line petal takes priority. The case petal can veto an indentation candidate.
     candidate <- rule == "" & indent[-1L] - baseline >= indent.min
     first.text <- sub("^[\u201c\u2018\"'(\\[\\{]+", "", normalised[following], perl = TRUE)
     capital <- grepl("^\\p{Lu}", first.text, perl = TRUE)
     terminal <- grepl("[.!?\u2026][\u201d\u2019\"')\\]}]*$", normalised[previous], perl = TRUE)
     allow <- switch(indent.capital, prefer = capital | terminal, required = capital, ignore = TRUE)
-    rule[candidate & allow] <- "P_INDENT"
-    rule[candidate & !allow] <- "P_INDENT_CASE"
+    case.gate <- petals[["P_INDENT_CASE"]]
+    if (petals[["P_INDENT"]]) rule[candidate & (allow | !case.gate)] <- "P_INDENT"
+    if (case.gate) rule[candidate & !allow] <- "P_INDENT_CASE"
 
     # In indent mode a page gap can lie within a paragraph. Record that choice for review.
     form.feed <- grepl("\f", physical, fixed = TRUE)
     feed.count <- cumsum(form.feed)
     page.gap <- form.feed[following] | (feed.count[following - 1L] > feed.count[previous])
-    if (mode == "indent") rule[rule == "" & (blank.gap | page.gap)] <- "P_PAGE_GAP"
+    if (petals[["P_PAGE_GAP"]]) rule[rule == "" & (blank.gap | page.gap)] <- "P_PAGE_GAP"
   }
 
   split.before <- rule %in% c("P_BLANK", "P_INDENT")
