@@ -3,9 +3,10 @@
 
 # Reconstruct one non-empty paragraph and keep a source position for each character.
 # `support` passes extra spelling evidence to the hyphen rules, and `alto` is a data frame of ALTO metadata with the
-# physical `line` of a hyphenated word part and the complete word (`subs.content`).
+# physical `line` of a hyphenated word part and the complete word (`subs.content`). `flowed` is NULL for ordinary
+# text or a list with `delsp` for format=flowed text.
 .reflowJoins <- function(physical, lines, ids, tab.width, lookup, record, can.repair.unmarked, count.intact, petals,
-                         support = list(), alto = NULL) {
+                         support = list(), alto = NULL, flowed = NULL) {
   # The map uses the original lines for columns and the normalised lines for character widths.
   columns <- lapply(physical, .reflowColumns)
   widths <- nchar(lines)
@@ -56,7 +57,22 @@
     rep.int(NA_character_, length(left.lines))
   }
 
-  if (!list.lines && !any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints) | !is.na(alto.words))) {
+  # In format=flowed text, every wrap inside a paragraph is a soft break made by the sender at a space. Join it as
+  # it stands, without hyphen, punctuation or word repairs, list splits or layout hints. With DelSp=yes, the trailing
+  # space was added only for the break, so the lines join without a space.
+  soft <- !is.null(flowed) && petals[["J_FLOWED"]]
+  if (soft) {
+    hyphen.wrap[] <- FALSE
+    punct.wrap[] <- FALSE
+    unmarked.wrap[] <- FALSE
+    list.lines <- FALSE
+    layout.hints[] <- ""
+    alto.words[] <- NA_character_
+  }
+  delsp.wrap <- soft && isTRUE(flowed$delsp) && length(left.lines) > 0L
+
+  if (!list.lines && !delsp.wrap &&
+      !any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints) | !is.na(alto.words))) {
     # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
     p <- paste(lines, collapse = " ")
     map.line <- unlist(lapply(seq_along(lines), function(j) {
@@ -80,6 +96,9 @@
       decision <- if (!is.na(alto.words[wrap])) .altoDecision(p, right, alto.words[wrap])
       if (!is.null(decision)) {
         # Authoritative OCR metadata settles the wrap before any spelling evidence is consulted.
+      } else if (delsp.wrap) {
+        decision <- list(kind = "join", rule = "J_FLOWED", choice = "retain", alternative = "space", ambiguous = FALSE,
+                         evidence = "format=flowed soft break; DelSp=yes")
       } else if (hyphen.wrap[wrap]) {
         decision <- .reflowHyphen(p, right, lookup, count.intact, petals, support)
         if (!is.null(decision)) {

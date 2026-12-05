@@ -26,7 +26,9 @@ reflow(
   overrides = NULL,
   details = TRUE,
   warn = FALSE,
-  prefix = NULL
+  prefix = NULL,
+  flowed = FALSE,
+  delsp = FALSE
 )
 }
 \arguments{
@@ -100,6 +102,15 @@ rules? The warning does not change the text or the audit.}
 GNU fmt's \code{--prefix}. The prefix, optionally after leading whitespace, is removed before analysis and restored
 on every output line of a prefixed paragraph. A line holding only the prefix, without its trailing spaces, counts
 as blank. The \code{P_PREFIX} petal starts a paragraph where lines gain or lose the prefix.}
+
+\item{flowed}{Is the input \verb{text/plain; format=flowed} (RFC 3676), as sent by many mail clients? Then a line
+ending in a space is flowed: its break is soft and joins without word repairs. Any other line is fixed and ends
+its paragraph. Leading \code{>} marks give the quote depth, which also ends a paragraph when it changes; quoted
+paragraphs are reflowed and re-quoted with the same number of marks. One space-stuffing space after the marks is
+removed, and the signature separator \verb{-- } stays on a line of its own. Cannot be combined with \code{prefix}.}
+
+\item{delsp}{With \code{flowed = TRUE}, the message parameter \code{DelSp=yes}: the trailing space of a flowed line was
+added for the break, so soft breaks join without a space.}
 }
 \value{
 With \code{details = TRUE}, a list with six components:

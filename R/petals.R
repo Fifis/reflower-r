@@ -12,7 +12,10 @@
       P_HANGING = "In a hanging-indent document, start a paragraph at each line that returns to the baseline.",
       P_PAGE_GAP = "Treat a blank or form-feed gap as page layout within a paragraph.",
       P_INDENT_CHANGE = "Start a paragraph where indentation departs from the paragraph's second line.",
-      P_PREFIX = "Start a paragraph where lines gain or lose the stripped prefix, such as an email quotation mark."
+      P_PREFIX = "Start a paragraph where lines gain or lose the stripped prefix, such as an email quotation mark.",
+      P_SIGNATURE = "In format=flowed text, keep the signature separator (dash, dash, space) on a line of its own.",
+      P_QUOTE_DEPTH = "In format=flowed text, start a paragraph where the quote depth changes.",
+      P_FLOWED = "In format=flowed text, start a paragraph after each fixed line, which has no trailing space."
     )),
     .petalRows("hyphens", c(
       H_ALTO = "Settle a wrap with the complete word recorded in ALTO OCR metadata (SUBS_CONTENT).",
@@ -43,6 +46,7 @@
       H_ORPHAN = "Flag a paragraph-final hyphen with no continuation."
     )),
     .petalRows("joins", c(
+      J_FLOWED = "Join format=flowed soft breaks exactly, without word repairs; with DelSp, without a space.",
       J_PUNCT = "Join without a space beside certain brackets or punctuation.",
       J_UNMARKED_WORD = "Check whether a line break without a hyphen falls inside a word.",
       J_UNMARKED_WORD_FUSE = "Join a recognised word without a hyphen if the dictionary rejects a fragment."
@@ -106,6 +110,7 @@
     "blank or both paragraphs" = "P_BLANK",
     "indent or both paragraphs" = c("P_INDENT", "P_INDENT_CASE", "P_HANGING"),
     "prefix" = "P_PREFIX",
+    "flowed" = c("P_SIGNATURE", "P_QUOTE_DEPTH", "P_FLOWED", "J_FLOWED"),
     "indent paragraphs" = "P_PAGE_GAP",
     "repair.unmarked" = "J_UNMARKED_WORD",
     "audit or johnflux layout" = "J_JOHNFLUX",
@@ -150,14 +155,14 @@
 # Resolve the policy once per call. Parents precede their refinements in the catalogue.
 .activePetals <- function(aggressive = TRUE, paragraphs = "blank", repair.unmarked = TRUE, layout = "audit",
                           group.quotes = FALSE, mark = FALSE, include = character(), exclude = character(),
-                          prefix = FALSE) {
+                          prefix = FALSE, flowed = FALSE) {
   registry <- .petal.registry
   settings <- c(
     standard = TRUE, aggressive = aggressive,
     "blank or both paragraphs" = paragraphs != "indent", "indent or both paragraphs" = paragraphs != "blank",
     "indent paragraphs" = paragraphs == "indent", "repair.unmarked" = repair.unmarked,
     "audit or johnflux layout" = layout != "ignore", "johnflux layout" = layout == "johnflux",
-    "group.quotes" = group.quotes, mark = mark, prefix = prefix
+    "group.quotes" = group.quotes, mark = mark, prefix = prefix, flowed = flowed
   )
   included <- .petalSelection(include, "include", registry)
   excluded <- .petalSelection(exclude, "exclude", registry)

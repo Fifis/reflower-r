@@ -51,6 +51,13 @@
 #'   GNU fmt's `--prefix`. The prefix, optionally after leading whitespace, is removed before analysis and restored
 #'   on every output line of a prefixed paragraph. A line holding only the prefix, without its trailing spaces, counts
 #'   as blank. The `P_PREFIX` petal starts a paragraph where lines gain or lose the prefix.
+#' @param flowed Is the input `text/plain; format=flowed` (RFC 3676), as sent by many mail clients? Then a line
+#'   ending in a space is flowed: its break is soft and joins without word repairs. Any other line is fixed and ends
+#'   its paragraph. Leading `>` marks give the quote depth, which also ends a paragraph when it changes; quoted
+#'   paragraphs are reflowed and re-quoted with the same number of marks. One space-stuffing space after the marks is
+#'   removed, and the signature separator `-- ` stays on a line of its own. Cannot be combined with `prefix`.
+#' @param delsp With `flowed = TRUE`, the message parameter `DelSp=yes`: the trailing space of a flowed line was
+#'   added for the break, so soft breaks join without a space.
 #' @param warn Announce ambiguous decisions with a single warning that counts them and names the most frequent
 #'   rules? The warning does not change the text or the audit.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
@@ -150,7 +157,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
                    repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
                    aggressive = TRUE, include = character(), exclude = character(),
-                   dictionary = NULL, overrides = NULL, details = TRUE, warn = FALSE, prefix = NULL) {
+                   dictionary = NULL, overrides = NULL, details = TRUE, warn = FALSE, prefix = NULL,
+                   flowed = FALSE, delsp = FALSE) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -193,6 +201,10 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                            grepl("[\r\n]", prefix))) {
     stop("prefix must be NULL or a nonempty, single-line character string.")
   }
+  if (!is.logical(flowed) || length(flowed) != 1L || is.na(flowed)) stop("flowed must be TRUE or FALSE.")
+  if (!is.logical(delsp) || length(delsp) != 1L || is.na(delsp)) stop("delsp must be TRUE or FALSE.")
+  if (delsp && !flowed) stop("delsp applies only to format=flowed text: set flowed = TRUE.")
+  if (flowed && !is.null(prefix)) stop("Use either prefix or flowed: format=flowed text handles its own quote marks.")
   # A custom recogniser replaces the bundled dictionary. Its verdicts are checked when it is first queried.
   if (!is.null(dictionary) && !is.function(dictionary)) {
     stop("dictionary must be NULL or a function returning TRUE, FALSE or NA for each word.")
@@ -213,7 +225,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
   # Resolve the presets and individual petal selections once before running the passes.
   petals <- .activePetals(aggressive, paragraphs, repair.unmarked, layout, group.quotes, mark, include, exclude,
-                          prefix = !is.null(prefix))
+                          prefix = !is.null(prefix), flowed = flowed)
   mark.reviews <- petals[["M_REVIEW_MARKERS"]]
   # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
   custom.dictionary <- !is.null(dictionary)
@@ -228,6 +240,21 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   text <- gsub("\r\n?", "\n", paste(enc2utf8(x), collapse = "\n"))
   physical <- strsplit(text, "\n", fixed = TRUE)[[1L]]
   original <- physical
+
+  # Read the structure of format=flowed text before anything changes (RFC 3676, section 4.1). Leading > marks give the
+  # quote depth; after them, one leading space is space-stuffing. A line whose remaining content is exactly "-- " is
+  # the signature separator; any other line that ends in a space is flowed, and the rest are fixed. The marks are then
+  # overwritten with spaces, so every source column keeps its number.
+  flowed.info <- NULL
+  if (flowed) {
+    marks <- pmax(attr(regexpr("^>+", physical), "match.length"), 0L)
+    content <- substring(physical, marks + 1L)
+    content <- ifelse(startsWith(content, " "), substring(content, 2L), content)
+    signature <- content == "-- "
+    flowed.info <- list(depth = marks, soft = endsWith(content, " ") & !signature, signature = signature,
+                        delsp = delsp)
+    for (i in which(marks > 0L)) substr(physical[i], 1L, marks[i]) <- strrep(" ", marks[i])
+  }
 
   # Remove a quotation or comment prefix by overwriting it with spaces, so that every source column keeps its
   # number. \Q...\E quotes the prefix literally. The prefix may follow leading whitespace (\h*), and at the end
@@ -250,7 +277,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # horizontal or vertical whitespace. Collapse each run to a single space, then trim the line ends.
   normalised <- trimws(gsub("[\\h\\v]+", " ", physical, perl = TRUE))
   grouping <- .reflowParagraphs(physical, normalised, indent.min, indent.base, indent.capital, tab.width,
-                                decisions$record, petals, decisions$resolve, prefixed)
+                                decisions$record, petals, decisions$resolve, prefixed, flowed.info)
   groups <- grouping$groups
 
   # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
@@ -279,7 +306,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     # 3. Join lines and repair split words within the chosen paragraph. The join stage maps every retained
     # character back to its physical line and column, including punctuation moved by a repair.
     joined <- .reflowJoins(physical[ids], normalised[ids], ids, tab.width, dictionary$lookup, record,
-                           dictionary$can.repair.unmarked, count.intact, petals, support, alto)
+                           dictionary$can.repair.unmarked, count.intact, petals, support, alto, flowed.info)
     paragraph.texts[paragraph] <- joined$text
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
@@ -297,6 +324,12 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     sentences.count <- sentences.count + length(sentences)
     # Restore the stripped prefix on every output line of a prefixed paragraph.
     if (!is.null(prefixed) && prefixed[ids[1L]]) sentences <- paste0(prefix, sentences)
+    # Re-quote a format=flowed paragraph with its original number of marks, and keep the signature separator exact.
+    if (!is.null(flowed.info)) {
+      if (length(ids) == 1L && flowed.info$signature[ids[1L]]) sentences <- "-- "
+      depth <- flowed.info$depth[ids[1L]]
+      if (depth > 0L) sentences <- paste0(strrep(">", depth), " ", sentences)
+    }
     # Add an empty separator before each paragraph after the first.
     output[[paragraph]] <- c(if (paragraph > 1L) "", sentences)
   }

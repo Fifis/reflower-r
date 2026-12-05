@@ -23,9 +23,11 @@
 }
 
 # Choose paragraph boundaries before repairing words. Group the original line numbers for the audit.
-# `prefixed` marks the physical lines from which a quotation or comment prefix was removed.
+# `prefixed` marks the physical lines from which a quotation or comment prefix was removed. `flowed` describes
+# format=flowed text: the quote `depth`, whether each line is `soft` (ends in a space) and the `signature` separator.
 .reflowParagraphs <- function(physical, normalised, indent.min, indent.base, indent.capital, tab.width, record,
-                              petals, resolve = function(line, column, kind, rule, choice) choice, prefixed = NULL) {
+                              petals, resolve = function(line, column, kind, rule, choice) choice, prefixed = NULL,
+                              flowed = NULL) {
   ids <- which(nzchar(normalised))
   # Measure indentation only when an indentation or page-gap petal needs it.
   inspect <- any(petals[c("P_INDENT", "P_INDENT_CASE", "P_PAGE_GAP", "P_INDENT_CHANGE", "P_HANGING")])
@@ -44,6 +46,20 @@
   # Lines with and without the stripped prefix belong to different paragraphs, as quoted and unquoted text do.
   if (petals[["P_PREFIX"]] && !is.null(prefixed)) {
     rule[rule == "" & prefixed[following] != prefixed[previous]] <- "P_PREFIX"
+  }
+
+  # In format=flowed text (RFC 3676), the line structure is authoritative. The signature separator stands alone,
+  # a change of quote depth ends a paragraph even after a flowed line, and a fixed line, without a trailing
+  # space, ends its paragraph.
+  flowed.rules <- c("P_SIGNATURE", "P_QUOTE_DEPTH", "P_FLOWED")
+  if (!is.null(flowed)) {
+    if (petals[["P_SIGNATURE"]]) {
+      rule[rule == "" & (flowed$signature[following] | flowed$signature[previous])] <- "P_SIGNATURE"
+    }
+    if (petals[["P_QUOTE_DEPTH"]]) {
+      rule[rule == "" & flowed$depth[following] != flowed$depth[previous]] <- "P_QUOTE_DEPTH"
+    }
+    if (petals[["P_FLOWED"]]) rule[rule == "" & !flowed$soft[previous]] <- "P_FLOWED"
   }
 
   if (inspect && length(following)) {
@@ -77,7 +93,7 @@
     if (petals[["P_INDENT_CHANGE"]]) {
       body <- NA_integer_
       for (i in seq_along(following)) {
-        if (rule[i] %in% c("P_BLANK", "P_PREFIX", "P_INDENT", "P_HANGING")) {
+        if (rule[i] %in% c("P_BLANK", "P_PREFIX", "P_INDENT", "P_HANGING", flowed.rules)) {
           body <- NA_integer_
         } else if (is.na(body)) {
           body <- indent[i + 1L]
@@ -89,7 +105,7 @@
     }
   }
 
-  split.rules <- c("P_BLANK", "P_INDENT", "P_INDENT_CHANGE", "P_HANGING", "P_PREFIX")
+  split.rules <- c("P_BLANK", "P_INDENT", "P_INDENT_CHANGE", "P_HANGING", "P_PREFIX", flowed.rules)
   split.before <- rule %in% split.rules
   for (i in which(nzchar(rule))) {
     line <- following[i]
@@ -102,6 +118,13 @@
     if (rule[i] == "P_BLANK") {
       record(line, column, "paragraph", rule[i], "split", "", FALSE,
              "Blank-line separator; paragraph boundary is mandatory.", substr(normalised[line], 1L, 70L),
+             paragraph.number = paragraph.number)
+    } else if (rule[i] %in% flowed.rules) {
+      # Format=flowed boundaries are stated by the sender, so they are not ambiguous.
+      evidence <- paste0("format=flowed; quote depth previous=", flowed$depth[previous[i]], ", current=",
+                         flowed$depth[line], "; previous line ", if (flowed$soft[previous[i]]) "flowed" else "fixed",
+                         if (flowed$signature[line] || flowed$signature[previous[i]]) "; signature separator")
+      record(line, column, "paragraph", rule[i], "split", "keep", FALSE, evidence, substr(normalised[line], 1L, 70L),
              paragraph.number = paragraph.number)
     } else {
       # Use the first content column for the audit, even when tabs occupy several visual columns. Indentation
@@ -129,6 +152,6 @@
   # Group the lines only after every paragraph decision, including overrides, has been settled.
   group <- cumsum(c(TRUE, split.before))
   # Review labels go at the end of the earlier line, even when the candidate was kept together.
-  review.lines <- previous[nzchar(rule) & rule != "P_BLANK"]
+  review.lines <- previous[nzchar(rule) & !rule %in% c("P_BLANK", flowed.rules)]
   list(groups = unname(split(ids, group)), baseline = baseline, review.lines = review.lines)
 }
