@@ -25,7 +25,7 @@
 #' @param repair.unmarked Check for words split at a physical line break without a hyphen. Requires a local dictionary.
 #' @param layout With `"audit"`, record layout hints. `"johnflux"` also creates output line breaks at those hints.
 #'   `"ignore"` suppresses layout hints. Paragraph boundaries take priority in all three modes.
-#' @param group.quotes Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.
+#' @param group.quotes Keep sentences within balanced quotations together. Handles nested curly and straight quotes.
 #' @param aggressive Allow weaker evidence to guide word repairs and sentence splits. Examples include common
 #'   suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
 #'   space. Use `FALSE` to favour retaining hyphens and spaces and to make fewer tentative sentence splits.
@@ -44,6 +44,10 @@
 #'   A preceding day favours keeping the text together before a bare capital, as in `12 Sept. London edition`.
 #'   Common sentence starters and closing marks favour a split. With `aggressive = FALSE`, a bare capital
 #'   supplies too little evidence to split after a month form. These decisions are recorded as `S_MONTH`.
+#'
+#'   Keep sentence punctuation inside balanced brackets with the surrounding sentence. Spaced ellipses are
+#'   treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
+#'   A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
 #'
 #'   The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 #'   Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.

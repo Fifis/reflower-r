@@ -57,7 +57,7 @@ and can join across page gaps. \code{"both"} uses either signal, with blank line
 \item{layout}{With \code{"audit"}, record layout hints. \code{"johnflux"} also creates output line breaks at those hints.
 \code{"ignore"} suppresses layout hints. Paragraph boundaries take priority in all three modes.}
 
-\item{group.quotes}{Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.}
+\item{group.quotes}{Keep sentences within balanced quotations together. Handles nested curly and straight quotes.}
 
 \item{aggressive}{Allow weaker evidence to guide word repairs and sentence splits. Examples include common
 suffixes, differences in spelling frequency, and capitals after an ellipsis or a full stop with a missing
@@ -98,6 +98,10 @@ A month abbreviation followed by a plausible day or year stays with the date, as
 A preceding day favours keeping the text together before a bare capital, as in \code{12 Sept. London edition}.
 Common sentence starters and closing marks favour a split. With \code{aggressive = FALSE}, a bare capital
 supplies too little evidence to split after a month form. These decisions are recorded as \code{S_MONTH}.
+
+Keep sentence punctuation inside balanced brackets with the surrounding sentence. Spaced ellipses are
+treated as one punctuation run. Full stops inside decimal numbers and recognised identifiers stay intact.
+A line-leading list number stays with its item, and superscript footnote numbers stay with their punctuation.
 
 The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
 Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.

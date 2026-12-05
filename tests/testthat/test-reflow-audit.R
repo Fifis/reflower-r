@@ -51,6 +51,13 @@ test_that("layout and sentence breaks at the same position produce a single brea
   expect_equal(r$summary$sentences, 2L)
 })
 
+test_that("an indentation cue can separate an unpunctuated heading in layout mode", {
+  r <- reflow(c("CHAPTER ONE", "  The tale began."), repair.unmarked = FALSE, layout = "johnflux")
+
+  expect_identical(r$text, c("CHAPTER ONE", "The tale began."))
+  expect_identical(r$audit$choice[r$audit$rule == "J_JOHNFLUX"], "split")
+})
+
 test_that("quote grouping stops at the closing curly quote", {
   r <- reflow("He said, \u201cOne. Two.\u201d Then left.", group.quotes = TRUE)
   expect_identical(r$text, c("He said, \u201cOne. Two.\u201d", "Then left."))
