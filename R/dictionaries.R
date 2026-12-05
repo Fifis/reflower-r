@@ -17,7 +17,7 @@
   # The affix file tells Hunspell how to interpret the stems and flags in the dictionary file.
   dictionary <- hunspell::dictionary(files[1L], affix = files[2L])
   cache <- new.env(parent = emptyenv())
-  function(words) {
+  recogniser <- function(words) {
     words <- as.character(words)
     # Check each new spelling once, accepting either the original or its lowercase form. Keep the results
     # for the rest of the call and return them in the same order as the requested words.
@@ -29,6 +29,24 @@
     }
     vapply(words, get, logical(1), envir = cache, inherits = FALSE, USE.NAMES = FALSE)
   }
+
+  # Hunspell accepts any hyphenated compound of valid words, so ask separately whether a hyphenated spelling, or
+  # a stem Hunspell derives from it with the affix rules, is listed in the dictionary file itself.
+  entries <- NULL
+  attr(recogniser, "hyphenated") <- function(words) {
+    if (is.null(entries)) {
+      # A dictionary line holds a stem, optionally followed by / and affix flags and then by tab-separated
+      # morphological fields. An escaped \/ belongs to the stem, so only an unescaped slash starts the flags.
+      stems <- readLines(files[1L], encoding = "UTF-8", warn = FALSE)[-1L]
+      stems <- sub("(?<!\\\\)/.*$", "", sub("\t.*$", "", stems), perl = TRUE)
+      stems <- gsub("\\/", "/", stems, fixed = TRUE)
+      entries <<- unique(tolower(stems[grepl("-", stems, fixed = TRUE)]))
+    }
+    words <- as.character(words)
+    found <- hunspell::hunspell_stem(words, dict = dictionary)
+    tolower(words) %in% entries | vapply(found, function(stem) any(tolower(stem) %in% entries), logical(1))
+  }
+  recogniser
 }
 
 # One recogniser serves both kinds of word repair across all paragraphs in a call. A user-supplied recogniser
@@ -36,6 +54,9 @@
 .newReflowDictionary <- function(lang, repair.unmarked, custom = NULL) {
   dictionary <- if (!is.null(custom)) .customDictionary(custom)
   attempted <- !is.null(custom)
+  other <- NULL
+  other.attempted <- FALSE
+  other.lang <- if (lang == "en_GB") "en_US" else "en_GB"
   warned <- FALSE
   check.unmarked <- repair.unmarked
   lookup <- function(words, optional = FALSE) {
@@ -62,13 +83,31 @@
     }
     dictionary(words)
   }
-  list(lookup = lookup, loaded = function() !is.null(dictionary), can.repair.unmarked = function() check.unmarked)
+  # Report whether the dictionary lists a hyphenated spelling, or NA when the recogniser cannot tell.
+  entry <- function(words) {
+    finder <- attr(dictionary, "hyphenated")
+    if (is.null(finder)) return(rep(NA, length(words)))
+    as.logical(finder(words))
+  }
+
+  # Ask the other bundled English dictionary for its verdicts. A custom recogniser has no other dialect.
+  dialect <- function(words) {
+    if (!is.null(custom)) return(NULL)
+    if (!other.attempted) {
+      other.attempted <<- TRUE
+      other <<- .loadDictionary(other.lang, optional = TRUE)
+    }
+    if (is.null(other)) return(NULL)
+    structure(other(words), lang = other.lang)
+  }
+  list(lookup = lookup, loaded = function() !is.null(dictionary), can.repair.unmarked = function() check.unmarked,
+       entry = entry, dialect = dialect)
 }
 
 # Wrap a user recogniser with a per-call cache and check that it returns one TRUE, FALSE or NA per word.
 .customDictionary <- function(recogniser) {
   cache <- new.env(parent = emptyenv())
-  function(words) {
+  wrapper <- function(words) {
     words <- as.character(words)
     # Ask the recogniser only about spellings that this call has not seen before.
     new.words <- unique(words[!vapply(words, exists, logical(1), envir = cache, inherits = FALSE)])
@@ -81,6 +120,9 @@
     }
     vapply(words, get, logical(1), envir = cache, inherits = FALSE, USE.NAMES = FALSE)
   }
+  # Keep a recogniser's own check for listed hyphenated spellings, as supplied by dictionary().
+  attr(wrapper, "hyphenated") <- attr(recogniser, "hyphenated")
+  wrapper
 }
 
 #' Build a Hunspell word recogniser
@@ -112,12 +154,20 @@ dictionary <- function(lang = "UK", extra = character()) {
 
   # Extra words are compared in their original and lowercase forms, as the Hunspell checks are.
   extra.words <- unique(c(extra, tolower(extra)))
-  function(words) {
+  lexicon <- function(words) {
     words <- as.character(words)
     known <- words %in% extra.words | tolower(words) %in% extra.words
     for (recognise in recognisers) known <- known | recognise(words)
     known
   }
+  # A hyphenated spelling is listed if any dictionary lists it or it is one of the extra words.
+  attr(lexicon, "hyphenated") <- function(words) {
+    words <- as.character(words)
+    listed <- tolower(words) %in% tolower(extra)
+    for (recognise in recognisers) listed <- listed | attr(recognise, "hyphenated")(words)
+    listed
+  }
+  lexicon
 }
 
 #' Build a word recogniser from a fixed word list

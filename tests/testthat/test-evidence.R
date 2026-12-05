@@ -90,7 +90,8 @@ test_that("single spaces, justified spacing or an exclusion do not trigger the t
 
 # B6a: Punkt's orthographic heuristic.
 test_that("the orthographic context records lowercase types and mid-sentence capitals", {
-  context <- .orthographicContext(c("The rose bloomed. Rose was here, said Iris.", "“Rose,” said the 5th rose."))
+  context <- .orthographicContext(
+    c("The rose bloomed. Rose was here, said Iris.", "\u201cRose,\u201d said the 5th rose."))
 
   expect_true(all(c("rose", "bloomed", "said", "the") %in% context$lower))
   # A suffix after digits is not a word, and capitals after terminal punctuation or opening quotes are not mid-sentence.

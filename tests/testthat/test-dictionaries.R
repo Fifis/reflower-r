@@ -60,7 +60,7 @@ test_that("without any dictionary, wrap hyphens get unknown verdicts and a singl
   local_mocked_bindings(.loadDictionary = function(lang, optional = FALSE) NULL, .package = "reflower")
   warnings <- character()
   r <- withCallingHandlers(
-    reflow(c("A sun-", "flower and a moon-", "beam."), repair.unmarked = FALSE),
+    reflow(c("A sun-", "flower and a moon-", "beam."), repair.unmarked = FALSE, exclude = "H_PATTERN"),
     warning = function(w) {
       warnings <<- c(warnings, conditionMessage(w))
       invokeRestart("muffleWarning")

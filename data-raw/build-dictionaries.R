@@ -9,7 +9,9 @@ if (!file.exists("DESCRIPTION") || read.dcf("DESCRIPTION", fields = "Package")[1
 ref <- "master"
 base.url <- paste0("https://raw.githubusercontent.com/LibreOffice/dictionaries/", ref, "/en/")
 file.names <- c("en_GB.dic", "en_GB.aff", "en_US.dic", "en_US.aff", "README_en_GB.txt", "README_en_US.txt",
-                "license.txt", "README.txt")
+                "license.txt", "README.txt",
+                # Liang hyphenation patterns for the H_PATTERN petal, with their licence notices.
+                "hyph_en_GB.dic", "hyph_en_US.dic", "README_hyph_en_GB.txt", "README_hyph_en_US.txt")
 download.directory <- tempfile("reflower-dictionaries-")
 dir.create(download.directory)
 
@@ -25,7 +27,9 @@ tryCatch({
     if (any(grepl("<!DOCTYPE|<html", header, ignore.case = TRUE))) {
       stop("Received HTML instead of a dictionary resource: ", file.name)
     }
-    if (endsWith(file.name, ".dic") && (!length(header) || !grepl("^[0-9]+$", header[1L]))) {
+    # A spelling dictionary starts with its word count; a hyphenation file starts with its encoding instead.
+    if (endsWith(file.name, ".dic") && !startsWith(file.name, "hyph_") &&
+        (!length(header) || !grepl("^[0-9]+$", header[1L]))) {
       stop("Invalid dictionary word-count header: ", file.name)
     }
   }
@@ -35,4 +39,4 @@ tryCatch({
   if (!all(copied)) stop("Could not save every dictionary resource in inst/dictionaries.")
 }, finally = unlink(download.directory, recursive = TRUE))
 
-message("Saved British and American English dictionaries and their notices in inst/dictionaries/.")
+message("Saved British and American English dictionaries, hyphenation patterns and notices in inst/dictionaries/.")
