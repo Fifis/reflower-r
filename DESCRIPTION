@@ -19,13 +19,15 @@ Depends:
     R (>= 4.0.0)
 Imports:
     stats,
+    tools,
     utils
 Suggests:
     hunspell,
     jsonlite,
     knitr,
     rmarkdown,
-    testthat (>= 3.2.0)
+    testthat (>= 3.2.0),
+    xml2
 LazyData: true
 LazyDataCompression: xz
 VignetteBuilder: knitr
