@@ -1,5 +1,5 @@
-# Load the English Golden Rules of Pragmatic Segmenter (MIT licence; see the fixture for the notice).
-source(test_path("fixtures", "golden-rules-en.R"), local = TRUE)
+# Load the English Golden Rules of Pragmatic Segmenter. Only files named test*.R run as tests, so this one is data.
+source(test_path("golden-rules-en.R"), local = TRUE)
 
 # Run one rule with the default rules. An empty word list keeps unmarked-split checks off the bundled dictionary.
 goldenRun <- function(rule) reflow(rule$input, dictionary = wordlist(character()))$text

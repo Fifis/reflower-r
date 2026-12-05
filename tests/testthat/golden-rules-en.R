@@ -1,29 +1,5 @@
-# English Golden Rules for sentence segmentation, from Pragmatic Segmenter by Kevin S. Dias:
-# https://github.com/diasks2/pragmatic_segmenter (README, section "Golden Rules (English)").
-#
-# The MIT License (MIT)
-#
-# Copyright (c) 2015 Kevin S. Dias
-#
-# Permission is hereby granted, free of charge, to any person obtaining
-# a copy of this software and associated documentation files (the
-# "Software"), to deal in the Software without restriction, including
-# without limitation the rights to use, copy, modify, merge, publish,
-# distribute, sublicense, and/or sell copies of the Software, and to
-# permit persons to whom the Software is furnished to do so, subject to
-# the following conditions:
-#
-# The above copyright notice and this permission notice shall be
-# included in all copies or substantial portions of the Software.
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-# EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-# MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-# NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-# LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-# OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-# WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-#
+# English Golden Rules for sentence segmentation, from Pragmatic Segmenter by Kevin S. Dias (README, "Golden Rules").
+# Licence: MIT, https://github.com/diasks2/pragmatic_segmenter/blob/master/LICENSE.txt
 # Each rule holds its number, title, input and expected sentences. A `\n` in an input is a physical line break.
 # Non-ASCII characters are written as Unicode escapes. Rule 40 is adapted: Pragmatic Segmenter keeps the errant
 # newline unless told that the text comes from a PDF, whereas reflow() always joins wrapped lines.
