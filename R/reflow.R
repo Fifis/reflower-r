@@ -26,13 +26,17 @@
 #' @param layout With `"audit"`, record layout hints. `"johnflux"` also creates output line breaks at those hints.
 #'   `"ignore"` suppresses layout hints. Paragraph boundaries take priority in all three modes.
 #' @param group.quotes Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.
-#' @details At a physical wrap, remove the hyphen when the joined word is recognised and either fragment is rejected.
-#'   Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
-#'   as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
-#'   Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
+#' @param aggressive Allow word repairs based on weaker evidence, such as a known suffix or a frequency difference
+#'   between two spellings found in the document. Use `FALSE` to favour retaining hyphens and spaces in those cases.
+#' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
+#'   joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
+#'   requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
+#'   Numeric ranges keep their dash without a space. Inline hyphens and paragraph boundaries are preserved.
+#'   Markers are inserted after sentence analysis.
 #'
-#'   A wrap next to punctuation can join without a space. For unmarked word repairs, the joined spelling must be
-#'   recognised and at least one separate fragment rejected. If no dictionary is available, this check is skipped.
+#'   A wrap next to punctuation can join without a space. To join an unmarked word automatically, both
+#'   `repair.unmarked` and `aggressive` must be true, the joined spelling must be recognised, and at least one
+#'   separate fragment must be rejected. If no dictionary is available, this check is skipped.
 #'   Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
 #'
 #'   The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
@@ -73,7 +77,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                    mark = FALSE, marker = "!CHECK!", audit = c("all", "ambiguous"),
                    paragraphs = c("blank", "indent", "both"), indent.min = 2L, indent.base = NULL,
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
-                   repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE) {
+                   repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
+                   aggressive = TRUE) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -101,6 +106,9 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   }
   if (!is.logical(group.quotes) || length(group.quotes) != 1L || is.na(group.quotes)) {
     stop("group.quotes must be TRUE or FALSE.")
+  }
+  if (!is.logical(aggressive) || length(aggressive) != 1L || is.na(aggressive)) {
+    stop("aggressive must be TRUE or FALSE.")
   }
   if (!is.numeric(indent.min) || length(indent.min) != 1L || !is.finite(indent.min) || indent.min < 1) {
     stop("indent.min must be a number of at least one visual column.")
@@ -130,6 +138,9 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                                 tab.width, decisions$record)
   groups <- grouping$groups
 
+  # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
+  count.intact <- .newReflowSpellingCounts(normalised, groups)
+
   # Paragraph review labels belong after the earlier physical line. Its output position is known after joining.
   review.lines <- if (mark && length(grouping$review.lines)) seq_along(physical) %in% grouping$review.lines
   output <- vector("list", length(groups))
@@ -143,7 +154,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     # 3. Join lines and repair split words within the chosen paragraph. The join stage maps every retained
     # character back to its physical line and column, including punctuation moved by a repair.
     joined <- .reflowJoins(physical[ids], normalised[ids], ids, layout, tab.width, dictionary$lookup, record,
-                           dictionary$can.repair.unmarked)
+                           dictionary$can.repair.unmarked, count.intact, aggressive)
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
     boundaries <- .reflowSentences(joined$text, joined$map.line, joined$map.column, joined$layout.ends,

@@ -13,10 +13,10 @@ hyphenText <- function() {
 }
 
 # Replace the dictionary loader with a deterministic, vectorised word lookup
-mockDictionary <- function(lang) {
+mockDictionary <- function(lang, optional = FALSE) {
   function(words) {
-    tolower(words) %in% c("internationalisation", "international", "cooperate", "co", "operate",
-                         "well", "known", "first", "and")
+    tolower(words) %in% c("internationalisation", "international", "cooperate", "co-operate", "co", "operate",
+                         "well", "known", "first", "and", "govern", "government")
   }
 }
 
@@ -103,9 +103,9 @@ test_that("wrapped hyphens are dropped, retained or followed by a space as appro
   # Exercise a discretionary hyphen, ambiguous spelling, compound and suspended compound.
   expect_identical(r$text, c("Internationalisation works.", "Co-operate now.", "Well-known facts.",
                             "First- and second-order."))
-  expect_identical(h$rule, c("H_JOIN_FRAGMENT", "H_BOTH_PLAUSIBLE", "H_COMPOUND", "H_SUSPENDED"))
+  expect_identical(h$rule, c("H_JOIN_ONLY", "H_BOTH_VALID", "H_COMPOUND", "H_SUSPENDED"))
   expect_identical(h$choice, c("drop", "retain", "retain", "space"))
-  expect_identical(h$ambiguous, c(FALSE, TRUE, FALSE, TRUE))
+  expect_identical(h$ambiguous, rep(TRUE, 4L))
   expect_true(r$summary$dictionary_loaded)
 
   # The source columns include indentation and the original hyphen, even if removed.
@@ -131,8 +131,50 @@ test_that("ambiguity markers change only the returned text", {
   # Rendering markers must not change source coordinates, evidence or decisions.
   expect_identical(marked$audit, r$audit)
   expect_identical(marked$summary, r$summary)
-  expect_identical(marked$text, c("Internationalisation works.", "Co-[?]operate now.", "Well-known facts.",
+  expect_identical(marked$text, c("International[?]isation works.", "Co-[?]operate now.", "Well-[?]known facts.",
                                  "First-[?] and second-order."))
+})
+
+test_that("intact spellings in later paragraphs guide ambiguous hyphen repair", {
+  local_mocked_bindings(.loadDictionary = mockDictionary, .package = "reflower")
+  # A typographic hyphen in the later paragraph counts as an instance of the hyphenated spelling.
+  x <- c("Co-", "operate.", "", "We cooperate and cooperate.", "We co\u2010operate.")
+  likely <- reflow(x, repair.unmarked = FALSE, layout = "ignore")
+  conservative <- reflow(x, repair.unmarked = FALSE, layout = "ignore", aggressive = FALSE)
+
+  # Both spellings occur intact. Only the aggressive policy follows the more frequent joined form.
+  expect_identical(likely$text[1L], "Cooperate.")
+  expect_identical(conservative$text[1L], "Co-operate.")
+  h <- likely$audit[likely$audit$kind == "hyphen", , drop = FALSE]
+  expect_identical(h$rule, "H_BOTH_ATTESTED")
+  expect_match(h$evidence, "intact counts=2/1", fixed = TRUE)
+})
+
+test_that("numeric ranges and prose dashes use different joins without loading a dictionary", {
+  local_mocked_bindings(.loadDictionary = function(lang) stop("Unexpected dictionary load"), .package = "reflower")
+  x <- c("Pages 12\u2013", "14.", "", "An aside\u2014", "continued.")
+  r <- reflow(x, repair.unmarked = FALSE, layout = "ignore")
+  h <- r$audit[r$audit$kind == "hyphen", , drop = FALSE]
+
+  # The range keeps its dash without a space. The prose dash keeps the following space.
+  expect_identical(r$text, c("Pages 12\u201314.", "", "An aside\u2014 continued."))
+  expect_identical(h$rule, c("H_NUMBER_RANGE", "H_DASH"))
+  expect_identical(h$id, c("1:9:hyphen", "4:9:hyphen"))
+  expect_false(r$summary$dictionary_loaded)
+})
+
+test_that("conservative mode keeps the space at a recognised unmarked word split", {
+  local_mocked_bindings(.loadDictionary = mockDictionary, .package = "reflower")
+  x <- c("The govern", "ment responded.", "", "The government replied.")
+  likely <- reflow(x)
+  conservative <- reflow(x, aggressive = FALSE)
+
+  # Both modes record the recognised spelling. Only the aggressive mode removes the space.
+  expect_identical(likely$text[1L], "The government responded.")
+  expect_identical(conservative$text[1L], "The govern ment responded.")
+  wrap <- conservative$audit[conservative$audit$rule == "J_UNMARKED_WORD", , drop = FALSE]
+  expect_identical(wrap$choice, "space")
+  expect_match(wrap$evidence, "intact count=1", fixed = TRUE)
 })
 
 test_that("soft and non-breaking hyphens are handled without dictionary lookup", {

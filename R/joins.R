@@ -1,5 +1,6 @@
 # Reconstruct one non-empty paragraph and keep a source position for each character.
-.reflowJoins <- function(physical, lines, ids, layout, tab.width, lookup, record, can.repair.unmarked) {
+.reflowJoins <- function(physical, lines, ids, layout, tab.width, lookup, record, can.repair.unmarked,
+                         count.intact, aggressive) {
   # The map uses the original lines for columns and the normalised lines for character widths.
   columns <- lapply(physical, .reflowColumns)
   widths <- nchar(lines)
@@ -27,7 +28,7 @@
     rep.int("", length(left.lines))
   }
 
-  if (!any(hyphen.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
+  if (!any(hyphen.wrap | dash.wrap | punct.wrap | unmarked.wrap | nzchar(layout.hints))) {
     # Ordinary joins can be assembled in one operation, with no source coordinates for the inserted spaces.
     p <- paste(lines, collapse = " ")
     map.line <- unlist(lapply(seq_along(lines), function(j) {
@@ -47,17 +48,17 @@
       layout.hint <- layout.hints[wrap]
 
       # Decide what to do at the wrap. Use the reconstructed left side so earlier repairs can contribute
-      # to the fragment we inspect here. A visible hyphen takes priority over punctuation and OCR repairs.
+      # to the fragment we inspect here. Handle visible hyphens and dashes before punctuation and OCR repairs.
       decision <- NULL
-      if (hyphen.wrap[wrap]) {
-        decision <- .reflowHyphen(p, right, lookup)
+      if (hyphen.wrap[wrap] || dash.wrap[wrap]) {
+        decision <- .reflowHyphen(p, right, lookup, count.intact, aggressive)
         decision$kind <- "hyphen"
         decision$alternative <- paste(setdiff(c("drop", "retain", "space"), decision$choice), collapse = " | ")
       } else if (punct.wrap[wrap]) {
         decision <- list(kind = "join", rule = "J_PUNCT", choice = "retain", alternative = "space",
                          ambiguous = TRUE, evidence = "Punctuation at physical line boundary")
       } else if (unmarked.wrap[wrap] && can.repair.unmarked()) {
-        decision <- .reflowUnmarkedJoin(p, right, lookup)
+        decision <- .reflowUnmarkedJoin(p, right, lookup, count.intact, aggressive)
       }
 
       # Save the source position and context before any change at this join.
@@ -157,7 +158,7 @@
 }
 
 # Check OCR-style wraps inside a word where the physical line has no visible hyphen.
-.reflowUnmarkedJoin <- function(left, right, lookup) {
+.reflowUnmarkedJoin <- function(left, right, lookup, count.intact, aggressive) {
   # Require at least two letters or combining marks on each side. The negative look-behind on the left
   # prevents taking the end of a word that is already joined to a letter, mark, number or hyphen.
   left.match <- regexpr("(?<![\\p{L}\\p{M}\\p{N}-])[\\p{L}\\p{M}]{2,}$", left, perl = TRUE)
@@ -165,12 +166,14 @@
 
   left.word <- regmatches(left, left.match)
   right.word <- regmatches(right, regexpr("^[\\p{L}\\p{M}]{2,}", right, perl = TRUE))
-  known <- lookup(c(paste0(left.word, right.word), left.word, right.word), optional = TRUE)
+  joined <- paste0(left.word, right.word)
+  known <- lookup(c(joined, left.word, right.word), optional = TRUE)
   if (is.null(known) || !isTRUE(known[1L])) return(NULL)
 
-  # Keep the space unless the dictionary rejects at least one separate fragment.
-  fuse <- any(known[-1L] == FALSE, na.rm = TRUE)
+  # Record every recognised joined form. Aggressive mode removes the space if a fragment is rejected.
+  fuse <- aggressive && any(known[-1L] == FALSE, na.rm = TRUE)
   list(kind = "join", rule = "J_UNMARKED_WORD", choice = if (fuse) "retain" else "space",
        alternative = if (fuse) "space" else "retain", ambiguous = TRUE,
-       evidence = paste0("known(joined/left/right)=", paste(known, collapse = "/")))
+       evidence = paste0("known(joined/left/right)=", paste(known, collapse = "/"), "; intact count=",
+                         count.intact(joined)))
 }
