@@ -158,7 +158,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
 
     # 4. Find sentence endings in the joined text, using the map to audit the original punctuation.
     boundaries <- .reflowSentences(joined$text, joined$map.line, joined$map.column, joined$layout.ends,
-                                   abbreviations, group.quotes, record)
+                                   abbreviations, group.quotes, record, aggressive = aggressive)
 
     # 5. Render review markers after all decisions. Punctuation inside a label cannot affect a rule.
     positions <- if (mark) {

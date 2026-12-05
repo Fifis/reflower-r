@@ -10,7 +10,16 @@ reflow(
   lang = c("UK", "GB", "USA", "EN"),
   mark = FALSE,
   marker = "!CHECK!",
-  audit = c("all", "ambiguous")
+  audit = c("all", "ambiguous"),
+  paragraphs = c("blank", "indent", "both"),
+  indent.min = 2L,
+  indent.base = NULL,
+  indent.capital = c("prefer", "required", "ignore"),
+  tab.width = 8L,
+  repair.unmarked = TRUE,
+  layout = c("audit", "johnflux", "ignore"),
+  group.quotes = FALSE,
+  aggressive = TRUE
 )
 }
 \arguments{
@@ -22,23 +31,48 @@ reflow(
 \item{lang}{Dictionary language. \code{UK}, \code{GB} and \code{EN} select British English; \code{USA} selects American English.
 Only the first supplied value is used. Dictionaries are loaded only for wrapped words that need checking.}
 
-\item{mark}{Add a review marker at ambiguous hyphen joins?}
+\item{mark}{Add review markers at ambiguous hyphen, paragraph, joining and layout decisions?
+Paragraph markers follow the preceding physical line, including at the end of an inferred paragraph.
+With \code{group.quotes = TRUE}, markers also flag sentence boundaries kept inside speech.}
 
 \item{marker}{Non-empty, single-line character string inserted literally when \code{mark = TRUE}.}
 
 \item{audit}{Which decisions to include in the audit table: \code{"all"} (default) or \code{"ambiguous"}.
 Ordinary whitespace joins and punctuation outside the existing sentence candidate pattern are not recorded.}
+
+\item{paragraphs}{How to find paragraphs. \code{"blank"} uses whitespace-only lines. \code{"indent"} uses indentation
+and can join across page gaps. \code{"both"} uses either signal, with blank lines taking priority.}
+
+\item{indent.min}{Minimum number of visual columns above the baseline for an indentation candidate.}
+
+\item{indent.base}{Baseline indentation in visual columns. \code{NULL} uses the smallest indent among nonblank lines.}
+
+\item{indent.capital}{With \code{"prefer"}, look for an opening capital or terminal punctuation on the preceding line.
+\code{"required"} requires a capital and \code{"ignore"} accepts indentation alone. Opening quotes and brackets are skipped.}
+
+\item{tab.width}{Number of visual columns between tab stops when measuring indentation.}
+
+\item{repair.unmarked}{Check for words split at a physical line break without a hyphen. Requires a local dictionary.}
+
+\item{layout}{With \code{"audit"}, record layout hints. \code{"johnflux"} also creates output line breaks at those hints.
+\code{"ignore"} suppresses layout hints. Paragraph boundaries take priority in all three modes.}
+
+\item{group.quotes}{Keep sentences within curly double quotes together. Grouping uses the most recent curly quote.}
+
+\item{aggressive}{Allow word repairs based on weaker evidence, such as a known suffix or a frequency difference
+between two spellings found in the document. Use \code{FALSE} to favour retaining hyphens and spaces in those cases.}
 }
 \value{
 A list with three components:
 \describe{
-\item{\code{text}}{Character vector of sentences, with one empty element between paragraphs.
+\item{\code{text}}{Character vector of output lines, usually sentences, with one empty element between paragraphs.
 Whitespace is normalised and case is retained. Wrapped hyphens may be removed.}
 \item{\code{audit}}{Data frame with columns \code{id}, \code{paragraph}, \code{line}, \code{column}, \code{kind}, \code{rule}, \code{choice},
 \code{alternative}, \code{ambiguous}, \code{evidence} and \code{context}. An empty alternative denotes a forced decision.
 Hyphen alternatives may contain several choices separated by \code{|}. Context is unmarked.}
-\item{\code{summary}}{List containing counts of paragraphs, sentences, decisions and ambiguous decisions,
+\item{\code{summary}}{List containing counts of paragraphs, output lines (\code{sentences}), and audit decisions,
 counts by decision kind and rule, dictionary language and whether the dictionary was loaded.
+\code{paragraph.mode}, \code{indent.baseline} and \code{paragraph.end.lines} describe the chosen paragraph grouping.
 Counts include all recorded decisions even when \code{audit = "ambiguous"}.}
 }
 }
@@ -48,21 +82,27 @@ punctuation before a capital letter or number. Abbreviation classes and
 likely sentence starters help distinguish non-terminal periods.
 }
 \details{
-At a physical wrap, remove the hyphen when the joined word is recognised and either fragment is rejected.
-Otherwise retain it and fuse the lines. Two recognised fragments with an unrecognised joined form are retained
-as a compound; other unresolved cases receive a marker if requested. Suspended forms keep their separating space.
-Inline hyphens and paragraph boundaries are preserved. Markers are inserted after sentence analysis.
+At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
+joined word, the hyphenated word and each fragment. Ordinary visible hyphens receive a review marker when
+requested, even when the evidence favours one spelling. Suspended forms and prose dashes keep their space.
+Numeric ranges keep their dash without a space. Inline hyphens and paragraph boundaries are preserved.
+Markers are inserted after sentence analysis.
 
-The audit records both accepted and rejected sentence candidates, decisions at wrapped hyphens,
-paragraph-ending hyphens, and forced paragraph boundaries. Ambiguity flags are heuristic review signals,
-not probabilities of error. Sentence ambiguity does not affect the current segmentation or marker placement.
+A wrap next to punctuation can join without a space. To join an unmarked word automatically, both
+\code{repair.unmarked} and \code{aggressive} must be true, the joined spelling must be recognised, and at least one
+separate fragment must be rejected. If no dictionary is available, this check is skipped.
+Possible headings, grammar lines, tables and page footers are flagged in the audit for review.
+
+The audit records accepted and rejected sentence candidates, decisions at physical joins, and paragraph decisions.
+Ambiguity flags indicate places to review. The underlying rule still determines where to split the text.
 The audit is independent of \code{mark}: neither its coordinates nor its context contain inserted markers.
 
 Source coordinates are one-based physical line numbers and Unicode character columns in the input,
 before whitespace normalisation, joining, hyphen removal or marker insertion. Embedded newlines are
 expanded into physical lines first; tabs count as one character, not a visual tab stop.
 Sentence records point to the first character of the punctuation run, hyphen records to the original hyphen,
-and blank-paragraph records to the first non-whitespace character of the new paragraph.
+and paragraph decisions to the first non-whitespace character of the line being considered.
+A split is recorded against the new paragraph and a keep against the continuing paragraph.
 A forced paragraph ending without terminal punctuation points to its last character.
 Audit IDs have the form \code{line:column:kind} and refer to the unchanged input.
 }
@@ -72,4 +112,6 @@ result <- reflow(prose[100:130])
 writeLines(result$text)
 result$audit
 result$summary
+indented <- c("    A paragraph starts here", "and continues here.", "    This starts another paragraph.")
+writeLines(reflow(indented, paragraphs = "indent")$text)
 }
