@@ -47,6 +47,10 @@
 #'   fresh audit before reusing further overrides.
 #' @param details Return the full list described below? `FALSE` returns only the output lines, with the audit
 #'   attached as the attribute `"audit"`. Use [audit()] to extract the audit from either form.
+#' @param prefix `NULL`, or a literal string such as `"> "` or `"# "` that marks quoted or commented lines, as in
+#'   GNU fmt's `--prefix`. The prefix, optionally after leading whitespace, is removed before analysis and restored
+#'   on every output line of a prefixed paragraph. A line holding only the prefix, without its trailing spaces, counts
+#'   as blank. The `P_PREFIX` petal starts a paragraph where lines gain or lose the prefix.
 #' @param warn Announce ambiguous decisions with a single warning that counts them and names the most frequent
 #'   rules? The warning does not change the text or the audit.
 #' @details At a physical wrap, compare intact spellings elsewhere in the input and consult the dictionary for the
@@ -75,6 +79,12 @@
 #'   ends a sentence at such a gap. The `S_ORTHOGRAPHIC` petal learns from the whole input which capitalised words
 #'   also occur in lowercase but never capitalised mid-sentence, and treats them as likely sentence starters after
 #'   initials, abbreviations, ellipses and numbers, though not after titles.
+#'
+#'   Indentation also shapes paragraphs. The `P_INDENT_CHANGE` petal takes a paragraph's second line as its body
+#'   indentation and starts a new paragraph where a later line departs from it by at least `indent.min` columns; the
+#'   first line may differ, as with a first-line or hanging indent. In `"indent"` and `"both"` modes, `P_HANGING`
+#'   recognises a hanging-indent document, such as a bibliography, and starts a paragraph at each line that returns to
+#'   the baseline instead of at each indented line.
 #'
 #'   Further hyphen evidence: `H_ALTO` follows ALTO metadata, which settles a wrap outright. `H_BEFORE_PUNCT` keeps a
 #'   hyphen followed by punctuation, as in `pre-, peri- and post-war`. `H_EXACT_ENTRY` treats a hyphenated spelling
@@ -140,7 +150,7 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
                    indent.capital = c("prefer", "required", "ignore"), tab.width = 8L,
                    repair.unmarked = TRUE, layout = c("audit", "johnflux", "ignore"), group.quotes = FALSE,
                    aggressive = TRUE, include = character(), exclude = character(),
-                   dictionary = NULL, overrides = NULL, details = TRUE, warn = FALSE) {
+                   dictionary = NULL, overrides = NULL, details = TRUE, warn = FALSE, prefix = NULL) {
 
   # 1. Validate options and prepare the per-call dictionary and audit.
   if (!is.character(x) || anyNA(x)) stop("x must be character without NA.")
@@ -179,6 +189,10 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   }
   if (!is.logical(details) || length(details) != 1L || is.na(details)) stop("details must be TRUE or FALSE.")
   if (!is.logical(warn) || length(warn) != 1L || is.na(warn)) stop("warn must be TRUE or FALSE.")
+  if (!is.null(prefix) && (!is.character(prefix) || length(prefix) != 1L || is.na(prefix) || !nzchar(prefix) ||
+                           grepl("[\r\n]", prefix))) {
+    stop("prefix must be NULL or a nonempty, single-line character string.")
+  }
   # A custom recogniser replaces the bundled dictionary. Its verdicts are checked when it is first queried.
   if (!is.null(dictionary) && !is.function(dictionary)) {
     stop("dictionary must be NULL or a function returning TRUE, FALSE or NA for each word.")
@@ -198,7 +212,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   }
 
   # Resolve the presets and individual petal selections once before running the passes.
-  petals <- .activePetals(aggressive, paragraphs, repair.unmarked, layout, group.quotes, mark, include, exclude)
+  petals <- .activePetals(aggressive, paragraphs, repair.unmarked, layout, group.quotes, mark, include, exclude,
+                          prefix = !is.null(prefix))
   mark.reviews <- petals[["M_REVIEW_MARKERS"]]
   # Share the dictionary and audit across paragraphs. Load the dictionary on the first enabled lexical check.
   custom.dictionary <- !is.null(dictionary)
@@ -212,12 +227,30 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   # Convert Windows CRLF and bare CR to newlines, then expand embedded line breaks into physical lines.
   text <- gsub("\r\n?", "\n", paste(enc2utf8(x), collapse = "\n"))
   physical <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  original <- physical
+
+  # Remove a quotation or comment prefix by overwriting it with spaces, so that every source column keeps its
+  # number. \Q...\E quotes the prefix literally. The prefix may follow leading whitespace (\h*), and at the end
+  # of a line it may lack its trailing spaces, as in a bare > that marks an empty quoted line.
+  prefixed <- NULL
+  if (!is.null(prefix)) {
+    bare <- sub("\\s+$", "", prefix, perl = TRUE)
+    alternative <- if (nzchar(bare) && bare != prefix) paste0("|\\Q", bare, "\\E$")
+    pattern <- paste0("^\\h*(?:\\Q", prefix, "\\E", alternative, ")")
+    at <- regexpr(pattern, physical, perl = TRUE)
+    prefixed <- at > 0L
+    ends <- attr(at, "match.length")
+    starts <- regexpr("[^\\h]", physical, perl = TRUE)
+    for (i in which(prefixed)) {
+      substr(physical[i], starts[i], ends[i]) <- strrep(" ", ends[i] - starts[i] + 1L)
+    }
+  }
 
   # Keep the raw lines for indentation and audit coordinates. In the working copy, \h and \v match runs of
   # horizontal or vertical whitespace. Collapse each run to a single space, then trim the line ends.
   normalised <- trimws(gsub("[\\h\\v]+", " ", physical, perl = TRUE))
   grouping <- .reflowParagraphs(physical, normalised, indent.min, indent.base, indent.capital, tab.width,
-                                decisions$record, petals, decisions$resolve)
+                                decisions$record, petals, decisions$resolve, prefixed)
   groups <- grouping$groups
 
   # Count intact spellings across all paragraphs on demand, using the original lines before any repairs.
@@ -262,6 +295,8 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
     }
     sentences <- .renderReflowParagraph(joined$text, boundaries$ends, positions, marker)
     sentences.count <- sentences.count + length(sentences)
+    # Restore the stripped prefix on every output line of a prefixed paragraph.
+    if (!is.null(prefixed) && prefixed[ids[1L]]) sentences <- paste0(prefix, sentences)
     # Add an empty separator before each paragraph after the first.
     output[[paragraph]] <- c(if (paragraph > 1L) "", sentences)
   }
@@ -289,6 +324,6 @@ reflow <- function(x, abbreviations = abbrevs(), lang = c("UK", "GB", "USA", "EN
   text <- if (length(output)) unlist(output, use.names = FALSE) else character()
   # The plain form carries its audit as an attribute, so that audit() and overrides still have the IDs.
   if (!details) return(structure(text, audit = log))
-  list(text = text, audit = log, summary = summary, paragraphs = paragraph.texts, input = physical,
-       wrap.profile = wrapProfile(physical))
+  list(text = text, audit = log, summary = summary, paragraphs = paragraph.texts, input = original,
+       wrap.profile = wrapProfile(original))
 }

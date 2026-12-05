@@ -13,12 +13,22 @@
   indent
 }
 
+# Decide whether a document uses hanging indents, as in a bibliography: each entry starts at the baseline and
+# continues indented. The first line must be at the baseline, at least two indented runs must occur, and indented
+# runs must be on average at least as long as baseline runs. First-line indentation gives the opposite pattern.
+.hangingIndent <- function(indented) {
+  if (length(indented) < 2L || indented[1L]) return(FALSE)
+  runs <- rle(indented)
+  sum(runs$values) >= 2L && mean(runs$lengths[runs$values]) >= mean(runs$lengths[!runs$values])
+}
+
 # Choose paragraph boundaries before repairing words. Group the original line numbers for the audit.
+# `prefixed` marks the physical lines from which a quotation or comment prefix was removed.
 .reflowParagraphs <- function(physical, normalised, indent.min, indent.base, indent.capital, tab.width, record,
-                              petals, resolve = function(line, column, kind, rule, choice) choice) {
+                              petals, resolve = function(line, column, kind, rule, choice) choice, prefixed = NULL) {
   ids <- which(nzchar(normalised))
   # Measure indentation only when an indentation or page-gap petal needs it.
-  inspect <- any(petals[c("P_INDENT", "P_INDENT_CASE", "P_PAGE_GAP")])
+  inspect <- any(petals[c("P_INDENT", "P_INDENT_CASE", "P_PAGE_GAP", "P_INDENT_CHANGE", "P_HANGING")])
   baseline <- if (inspect) if (is.null(indent.base)) 0L else indent.base
   if (!length(ids)) return(list(groups = list(), baseline = baseline, review.lines = integer()))
   if (inspect) {
@@ -31,6 +41,10 @@
   blank.gap <- following - previous > 1L
   rule <- rep("", length(following))
   if (petals[["P_BLANK"]]) rule[blank.gap] <- "P_BLANK"
+  # Lines with and without the stripped prefix belong to different paragraphs, as quoted and unquoted text do.
+  if (petals[["P_PREFIX"]] && !is.null(prefixed)) {
+    rule[rule == "" & prefixed[following] != prefixed[previous]] <- "P_PREFIX"
+  }
 
   if (inspect && length(following)) {
     # An enabled blank-line petal takes priority. The case petal can veto an indentation candidate.
@@ -43,14 +57,40 @@
     if (petals[["P_INDENT"]]) rule[candidate & (allow | !case.gate)] <- "P_INDENT"
     if (case.gate) rule[candidate & !allow] <- "P_INDENT_CASE"
 
+    # In a hanging-indent document, indented lines continue an entry and each line at the baseline starts one.
+    indented <- indent - baseline >= indent.min
+    hanging <- petals[["P_HANGING"]] && .hangingIndent(indented)
+    if (hanging) {
+      rule[rule %in% c("P_INDENT", "P_INDENT_CASE")] <- ""
+      rule[rule == "" & !indented[-1L]] <- "P_HANGING"
+    }
+
     # In indent mode a page gap can lie within a paragraph. Record that choice for review.
     form.feed <- grepl("\f", physical, fixed = TRUE)
     feed.count <- cumsum(form.feed)
     page.gap <- form.feed[following] | (feed.count[following - 1L] > feed.count[previous])
     if (petals[["P_PAGE_GAP"]]) rule[rule == "" & (blank.gap | page.gap)] <- "P_PAGE_GAP"
+
+    # Within a paragraph, the second line sets the body indentation, as in fmt's crown margin: the first line may
+    # be indented differently, but a later change of at least `indent.min` columns starts a new paragraph. Walk the
+    # boundaries in order, because each new paragraph sets its own body indentation.
+    if (petals[["P_INDENT_CHANGE"]]) {
+      body <- NA_integer_
+      for (i in seq_along(following)) {
+        if (rule[i] %in% c("P_BLANK", "P_PREFIX", "P_INDENT", "P_HANGING")) {
+          body <- NA_integer_
+        } else if (is.na(body)) {
+          body <- indent[i + 1L]
+        } else if (rule[i] == "" && abs(indent[i + 1L] - body) >= indent.min) {
+          rule[i] <- "P_INDENT_CHANGE"
+          body <- NA_integer_
+        }
+      }
+    }
   }
 
-  split.before <- rule %in% c("P_BLANK", "P_INDENT")
+  split.rules <- c("P_BLANK", "P_INDENT", "P_INDENT_CHANGE", "P_HANGING", "P_PREFIX")
+  split.before <- rule %in% split.rules
   for (i in which(nzchar(rule))) {
     line <- following[i]
     column <- regexpr("[^\\h\\v]", physical[line], perl = TRUE)[1L]
@@ -64,15 +104,24 @@
              "Blank-line separator; paragraph boundary is mandatory.", substr(normalised[line], 1L, 70L),
              paragraph.number = paragraph.number)
     } else {
-      # Use the first content column for the audit, even when tabs occupy several visual columns.
-      evidence <- paste0("indent=", indent[i + 1L], "; baseline=", baseline, "; threshold=", indent.min,
-                         "; capital=", capital[i], "; previous-terminal=", terminal[i],
-                         "; blank-gap=", blank.gap[i], "; form-feed=", page.gap[i])
+      # Use the first content column for the audit, even when tabs occupy several visual columns. Indentation
+      # evidence exists only when it was measured; a prefix decision states which lines carried the prefix.
+      evidence <- if (inspect) {
+        paste0("indent=", indent[i + 1L], "; baseline=", baseline, "; threshold=", indent.min,
+               "; capital=", capital[i], "; previous-terminal=", terminal[i],
+               "; blank-gap=", blank.gap[i], "; form-feed=", page.gap[i], if (hanging) "; hanging-indent layout")
+      } else {
+        ""
+      }
+      if (rule[i] == "P_PREFIX") {
+        evidence <- paste0("prefixed previous=", prefixed[previous[i]], "; prefixed current=", prefixed[line],
+                           if (nzchar(evidence)) "; ", evidence)
+      }
       left <- normalised[previous[i]]
       context <- paste0(substr(left, max(1L, nchar(left) - 64L), nchar(left)), " \u23ce ",
                         substr(normalised[line], 1L, 65L))
       # Record the rule's own choice. The audit applies the same override again and notes it in the evidence.
-      own <- if (rule[i] == "P_INDENT") "split" else "keep"
+      own <- if (rule[i] %in% split.rules) "split" else "keep"
       record(line, column, "paragraph", rule[i], own, if (own == "split") "keep" else "split", TRUE,
              evidence, context, paragraph.number = paragraph.number)
     }

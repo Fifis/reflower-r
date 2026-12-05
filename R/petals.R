@@ -9,7 +9,10 @@
       P_BLANK = "Separate paragraphs at a blank physical line.",
       P_INDENT = "Start a paragraph at a sufficiently indented line.",
       P_INDENT_CASE = "Apply the case and preceding-punctuation gate to an indentation candidate.",
-      P_PAGE_GAP = "Treat a blank or form-feed gap as page layout within a paragraph."
+      P_HANGING = "In a hanging-indent document, start a paragraph at each line that returns to the baseline.",
+      P_PAGE_GAP = "Treat a blank or form-feed gap as page layout within a paragraph.",
+      P_INDENT_CHANGE = "Start a paragraph where indentation departs from the paragraph's second line.",
+      P_PREFIX = "Start a paragraph where lines gain or lose the stripped prefix, such as an email quotation mark."
     )),
     .petalRows("hyphens", c(
       H_ALTO = "Settle a wrap with the complete word recorded in ALTO OCR metadata (SUBS_CONTENT).",
@@ -101,7 +104,8 @@
   rules$policy <- "standard"
   presets <- list(
     "blank or both paragraphs" = "P_BLANK",
-    "indent or both paragraphs" = c("P_INDENT", "P_INDENT_CASE"),
+    "indent or both paragraphs" = c("P_INDENT", "P_INDENT_CASE", "P_HANGING"),
+    "prefix" = "P_PREFIX",
     "indent paragraphs" = "P_PAGE_GAP",
     "repair.unmarked" = "J_UNMARKED_WORD",
     "audit or johnflux layout" = "J_JOHNFLUX",
@@ -145,14 +149,15 @@
 
 # Resolve the policy once per call. Parents precede their refinements in the catalogue.
 .activePetals <- function(aggressive = TRUE, paragraphs = "blank", repair.unmarked = TRUE, layout = "audit",
-                          group.quotes = FALSE, mark = FALSE, include = character(), exclude = character()) {
+                          group.quotes = FALSE, mark = FALSE, include = character(), exclude = character(),
+                          prefix = FALSE) {
   registry <- .petal.registry
   settings <- c(
     standard = TRUE, aggressive = aggressive,
     "blank or both paragraphs" = paragraphs != "indent", "indent or both paragraphs" = paragraphs != "blank",
     "indent paragraphs" = paragraphs == "indent", "repair.unmarked" = repair.unmarked,
     "audit or johnflux layout" = layout != "ignore", "johnflux layout" = layout == "johnflux",
-    "group.quotes" = group.quotes, mark = mark
+    "group.quotes" = group.quotes, mark = mark, prefix = prefix
   )
   included <- .petalSelection(include, "include", registry)
   excluded <- .petalSelection(exclude, "exclude", registry)

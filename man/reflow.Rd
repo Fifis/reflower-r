@@ -25,11 +25,14 @@ reflow(
   dictionary = NULL,
   overrides = NULL,
   details = TRUE,
-  warn = FALSE
+  warn = FALSE,
+  prefix = NULL
 )
 }
 \arguments{
-\item{x}{Character vector of physical lines, or a string containing newlines.}
+\item{x}{Character vector of physical lines, or a string containing newlines. An \code{alto.hyphens} attribute, as
+set by \code{\link[=readAlto]{readAlto()}}, supplies the complete words of hyphenated line endings: a data frame with the element
+number of the line (\code{line}) and the word (\code{subs.content}).}
 
 \item{abbreviations}{Editable abbreviation classes from \code{\link[=abbrevs]{abbrevs()}}. Use
 \code{\link[=learnAbbreviations]{learnAbbreviations()}} to suggest forms for manual addition to a class.}
@@ -92,6 +95,11 @@ attached as the attribute \code{"audit"}. Use \code{\link[=audit]{audit()}} to e
 
 \item{warn}{Announce ambiguous decisions with a single warning that counts them and names the most frequent
 rules? The warning does not change the text or the audit.}
+
+\item{prefix}{\code{NULL}, or a literal string such as \code{"> "} or \code{"# "} that marks quoted or commented lines, as in
+GNU fmt's \code{--prefix}. The prefix, optionally after leading whitespace, is removed before analysis and restored
+on every output line of a prefixed paragraph. A line holding only the prefix, without its trailing spaces, counts
+as blank. The \code{P_PREFIX} petal starts a paragraph where lines gain or lose the prefix.}
 }
 \value{
 With \code{details = TRUE}, a list with six components:
@@ -146,6 +154,19 @@ terminal punctuation, the input is taken to use two spaces between sentences, an
 ends a sentence at such a gap. The \code{S_ORTHOGRAPHIC} petal learns from the whole input which capitalised words
 also occur in lowercase but never capitalised mid-sentence, and treats them as likely sentence starters after
 initials, abbreviations, ellipses and numbers, though not after titles.
+
+Indentation also shapes paragraphs. The \code{P_INDENT_CHANGE} petal takes a paragraph's second line as its body
+indentation and starts a new paragraph where a later line departs from it by at least \code{indent.min} columns; the
+first line may differ, as with a first-line or hanging indent. In \code{"indent"} and \code{"both"} modes, \code{P_HANGING}
+recognises a hanging-indent document, such as a bibliography, and starts a paragraph at each line that returns to
+the baseline instead of at each indented line.
+
+Further hyphen evidence: \code{H_ALTO} follows ALTO metadata, which settles a wrap outright. \code{H_BEFORE_PUNCT} keeps a
+hyphen followed by punctuation, as in \verb{pre-, peri- and post-war}. \code{H_EXACT_ENTRY} treats a hyphenated spelling
+as unknown when Hunspell accepts it only because its parts are words. \code{H_DIALECTS} adds the verdicts of the other
+English dictionary to the evidence and notes disagreement. \code{H_PATTERN} reads the LibreOffice hyphenation patterns
+(\code{hyph_en_GB.dic} or \code{hyph_en_US.dic}, installed by \code{data-raw/build-dictionaries.R}) and treats a break they
+allow as weak evidence of a discretionary hyphen. Without the pattern files, the evidence is \code{NA}.
 
 Petals run in pass order. An earlier applicable rule can settle a decision before a later one is considered.
 The passes are \code{paragraphs}, \code{hyphens}, \code{joins}, \code{layout}, \code{sentences} and \code{review}. Even when excluding a pass,

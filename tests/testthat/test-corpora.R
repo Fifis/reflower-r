@@ -1,5 +1,6 @@
 test_that("testCorpora summarises each input and writes its sentences and audit", {
-  inputs <- list(alpha = c("One line.", "Two lines."), beta = c("A para.", "", "B para."))
+  # Avoid words in the default abbreviation lists, such as `line`, which would keep sentences together.
+  inputs <- list(alpha = c("One sentence.", "Two sentences."), beta = c("A para.", "", "B para."))
   folder <- tempfile("corpora-")
   result <- testCorpora(inputs, output.dir = folder, repair.unmarked = FALSE)
 
